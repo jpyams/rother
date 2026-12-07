@@ -16,7 +16,7 @@ export function locate(laText, phrase) {
   for (const p of ps) { const body = flat(laText.slice(p.start, p.end)); if ((' ' + body + ' ').includes(' ' + q + ' ')) hits.push(p.n); }
   return hits;
 }
-if (process.argv[1].endsWith('find.mjs')) {
+if (process.argv[1]?.endsWith('find.mjs')) {
   const la = readFileSync(new URL('./corpus/la.txt', import.meta.url), 'utf8');
   const en = readFileSync(new URL('./corpus/en.txt', import.meta.url), 'utf8');
   const enP = paragraphs(en);

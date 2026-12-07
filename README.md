@@ -1,0 +1,48 @@
+# Lingua Missalis
+
+A mobile-first web app for learning Latin from the *Institutio Generalis Missalis Romani* (General Instruction of the Roman Missal, 2002). Lessons take about three minutes and teach by example, not by rules.
+
+## Principles
+
+- **Vocabulary and forms come only from the GIRM.** Every Latin word form in the course occurs in the 2002 Latin text. `tools/validate.mjs` enforces this.
+- **Real sentences first.** Each sentence is labelled in the app:
+  - **GIRM ¶N**: word for word from that paragraph.
+  - **From GIRM ¶N**: a real sentence with words removed. Nothing is reordered and no ending is changed. The validator checks this against the source sentence, and the app shows the full original with the kept words highlighted.
+  - **Practice sentence**: built from GIRM forms. Used only for a few contrast pairs (currently 4 of 108).
+- **By example.** New forms appear next to forms already learned, with the changing ending highlighted (*popul**us** respondet* / *sacerdos popul**um** salutat*). Tapping any Latin word shows its meaning.
+- **Idiomatic English.** Answers use the terms of the 2011 English translation (Priest, Deacon, ambo, chair, Collect). Full GIRM sentences use the official 2011 wording.
+
+## Exercises
+
+New-word cards (each with a GIRM example), comparison cards, matching pairs, Latin→English and English→Latin word banks, choose-the-ending, and choose-the-meaning. Missed items come back at the end of the lesson and are favoured in **Practice**. Progress, XP and streak are stored on the device (localStorage).
+
+## Running
+
+It is a static site with no build step or dependencies. Open `index.html` directly, or serve the folder (for example with GitHub Pages) to get offline support and the "install app" option.
+
+## Editing the course
+
+Course content lives in `js/course.js` (format documented at the top of that file). After any change:
+
+```bash
+node tools/build-corpus.mjs path/to/GIRM_2002_Latin.pdf path/to/GIRM-2011.pdf   # once; needs pdftotext
+node tools/validate.mjs --write
+```
+
+`build-corpus.mjs` writes the word lists in `tools/corpus/`, which are committed. It also writes full-text files, which are git-ignored and needed only to check paragraph citations. `validate.mjs` checks:
+
+- every form is attested in the GIRM
+- every word is introduced before it is used
+- every ¶ citation is correct
+- every simplified sentence is a pure word-deletion of its source
+
+With `--write` it also regenerates `js/freq.js`.
+
+Authoring helpers:
+
+- `node tools/find.mjs "sacerdos sedem petit"` finds a phrase and prints its paragraph and the 2011 English for that paragraph.
+- `node tools/suggest.mjs u3l2` lists GIRM sentences that can be cut down to the words known by that lesson.
+
+## Audio
+
+Not included yet. No browser or cloud voice pronounces ecclesiastical Latin correctly, and an Italian voice is only an approximation. Recorded human audio is the plan.

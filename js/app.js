@@ -1,0 +1,535 @@
+/* Lingua Missalis — app logic. No dependencies; progress is kept in localStorage. */
+(() => {
+  'use strict';
+
+  const { LEX, UNITS, VERBS } = window.COURSE;
+  const FREQ = window.GIRM_FREQ || {};
+  const app = document.getElementById('app');
+
+  // ---------------------------------------------------------------- text helpers
+  const normLa = w => w.toLowerCase().replace(/æ|ǽ/g, 'ae').replace(/œ/g, 'oe').normalize('NFD').replace(/\p{M}/gu, '').replace(/j/g, 'i');
+  const normEn = w => w.toLowerCase().replace(/’/g, "'");
+  const laWords = s => s.match(/\p{L}+/gu) || [];
+  const enWords = s => s.match(/[\p{L}']+/gu) || [];
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  const uniqBy = (a, f) => { const s = new Set(); return a.filter(x => { const k = f(x); if (s.has(k)) return false; s.add(k); return true; }); };
+
+  // ---------------------------------------------------------------- course index
+  const LEXN = new Map(Object.entries(LEX).map(([form, e]) => [normLa(form), { ...e, form }]));
+  const VERB = new Set(VERBS);
+  const LESSONS = [];
+  UNITS.forEach((u, ui) => u.lessons.forEach((l, li) => { l.unit = ui; l.pos = li; l.index = LESSONS.length; LESSONS.push(l); }));
+  LESSONS.forEach(l => l.sentences.forEach((s, i) => { s.key = `${l.id}:${i}`; s.lesson = l; }));
+  const INTRO = new Map();
+  LESSONS.forEach(l => l.new.forEach(w => INTRO.set(normLa(w), l.index)));
+  const knownAt = idx => new Set([...INTRO].filter(([, i]) => i <= idx).map(([w]) => w));
+  const lex = w => LEXN.get(normLa(w));
+
+  // English words that keep their capital letter (Priest, Lord, Mass …): capitalized somewhere mid-clause.
+  const PROPER = new Set();
+  LESSONS.forEach(l => l.sentences.forEach(s => s.en.split(/[.:!?]/).forEach(cl => enWords(cl).slice(1).forEach(w => { if (/^\p{Lu}/u.test(w)) PROPER.add(w); }))));
+  const enTileText = (w, start) => (start && !PROPER.has(w) && w !== 'I') ? w.toLowerCase() : w;
+  function enTilesOf(s) {
+    const out = []; s.split(/(?<=[.:!?])/).forEach(cl => enWords(cl).forEach((w, i) => out.push(enTileText(w, i === 0)))); return out;
+  }
+  const laTileText = w => (lex(w) || { form: w }).form;
+
+  // ---------------------------------------------------------------- progress
+  const KEY = 'lingua-missalis-v1';
+  const today = () => new Date().toLocaleDateString('en-CA');
+  let P = load();
+  function load() {
+    try { const p = JSON.parse(localStorage.getItem(KEY)); if (p && p.v === 1) return p; } catch (e) { /* ignore */ }
+    return { v: 1, done: {}, xp: 0, streak: { n: 0, last: null }, miss: {} };
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(P)); } catch (e) { /* storage full or blocked */ } }
+  function bumpStreak() {
+    const t = today(); if (P.streak.last === t) return;
+    const y = new Date(); y.setDate(y.getDate() - 1);
+    P.streak.n = P.streak.last === y.toLocaleDateString('en-CA') ? P.streak.n + 1 : 1; P.streak.last = t;
+  }
+  const streakNow = () => { const y = new Date(); y.setDate(y.getDate() - 1); return (P.streak.last === today() || P.streak.last === y.toLocaleDateString('en-CA')) ? P.streak.n : 0; };
+  const isDone = l => !!P.done[l.id];
+  const unlocked = l => l.index === 0 || isDone(l) || isDone(LESSONS[l.index - 1]);
+  const lastDoneIndex = () => LESSONS.reduce((m, l) => isDone(l) ? Math.max(m, l.index) : m, -1);
+
+  // ---------------------------------------------------------------- icons
+  const I = {
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    flame: '<svg viewBox="0 0 24 24" fill="#c8641e"><path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3-1-3 0-6 1-9.5z"/></svg>',
+    star: '<svg viewBox="0 0 24 24" fill="#b8892d"><path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7.1L12 17.3 5.8 21l1.6-7.1L2 9.2l7.1-.6z"/></svg>',
+    learn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5M12 7v6M9 10h6"/></svg>',
+    words: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h10M4 18h13"/></svg>',
+    about: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
+  };
+
+  // ---------------------------------------------------------------- source labels
+  function sourceBadge(s) {
+    if (s.p) return `<button class="badge real" data-src="${esc(s.key)}" type="button">GIRM ¶${s.p}</button>`;
+    if (s.src) return `<button class="badge real" data-src="${esc(s.key)}" type="button">From GIRM ¶${s.src.p}</button>`;
+    return `<button class="badge" data-src="${esc(s.key)}" type="button">Practice sentence</button>`;
+  }
+  // Mark the words of a simplified sentence inside its full GIRM source.
+  function markSource(s) {
+    const keep = laWords(s.la).map(normLa); let i = 0;
+    return esc(s.src.la).replace(/\p{L}+/gu, w => (i < keep.length && normLa(w) === keep[i]) ? (i++, `<mark>${w}</mark>`) : w);
+  }
+  function sourceDetail(s) {
+    if (s.p) return `<p class="src">Word for word from the GIRM, paragraph ${s.p}.${s.real ? ' English: the 2011 official translation.' : ''}</p>`;
+    if (s.src) return `<p class="src">Simplified from GIRM ¶${s.src.p}: <span class="la">${markSource(s)}</span></p>`;
+    return '<p class="src">A practice sentence built only from words and forms found in the GIRM.</p>';
+  }
+  function openSourceSheet(key) {
+    const s = findSentence(key); if (!s) return;
+    let body;
+    if (s.src) body = `<p>This sentence keeps only some of the words of a real sentence from the GIRM, without changing them or their order. The kept words are highlighted:</p><p class="la">${markSource(s)}</p><p class="src">General Instruction of the Roman Missal, ¶${s.src.p}</p>`;
+    else if (s.p) body = `<p>These words appear exactly like this in the General Instruction of the Roman Missal, paragraph ${s.p}.</p>${s.real ? '<p>The English given is the 2011 official translation.</p>' : ''}`;
+    else body = '<p>This sentence was put together for practice, using only words and word forms that occur in the GIRM.</p>';
+    sheet(`<h3>Source</h3><p class="la">${esc(s.la)}</p>${body}`);
+  }
+  const findSentence = key => { for (const l of LESSONS) for (const s of l.sentences) if (s.key === key) return s; return null; };
+
+  function sheet(html) {
+    const bd = document.createElement('div'); bd.className = 'sheet-backdrop';
+    bd.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}<p><button class="btn block ghost" data-close type="button">Close</button></p></div>`;
+    const close = () => { bd.remove(); document.removeEventListener('keydown', onKey, true); };
+    const onKey = e => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(); } };
+    bd.addEventListener('click', e => { if (e.target === bd || e.target.closest('[data-close]')) close(); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(bd); bd.querySelector('[data-close]').focus();
+  }
+
+  // Latin sentence with tappable words showing their meaning.
+  function laSentence(text, cls = 'sentence') {
+    return `<p class="${cls} la" lang="la">${esc(text).replace(/\p{L}+/gu, w => lex(w) ? `<button type="button" class="w" data-gloss="${esc(lex(w).en)}">${w}</button>` : w)}</p>`;
+  }
+  let popEl = null;
+  function showGloss(btn) {
+    hideGloss(); btn.classList.add('open');
+    popEl = document.createElement('div'); popEl.className = 'pop'; popEl.textContent = btn.dataset.gloss; document.body.appendChild(popEl);
+    const r = btn.getBoundingClientRect(), pw = popEl.offsetWidth, ph = popEl.offsetHeight;
+    const left = Math.max(8, Math.min(window.innerWidth - pw - 8, r.left + r.width / 2 - pw / 2 + window.scrollX));
+    popEl.style.left = left + 'px'; popEl.style.top = (r.top + window.scrollY - ph - 8) + 'px';
+    popEl.style.setProperty('--arrow', (r.left + r.width / 2 + window.scrollX - left) + 'px');
+  }
+  function hideGloss() { if (popEl) popEl.remove(); popEl = null; document.querySelectorAll('.w.open').forEach(b => b.classList.remove('open')); }
+  document.addEventListener('click', e => {
+    const w = e.target.closest('.w'); if (w) { if (w.classList.contains('open')) hideGloss(); else showGloss(w); return; }
+    hideGloss();
+    const b = e.target.closest('[data-src]'); if (b) openSourceSheet(b.dataset.src);
+  });
+  window.addEventListener('scroll', hideGloss, { passive: true });
+
+  // ---------------------------------------------------------------- exercise generation
+  function exampleFor(word, L) {
+    const n = normLa(word);
+    const s = L.sentences.find(s => laWords(s.la).some(w => normLa(w) === n));
+    if (s) return { la: s.la, en: s.en, s };
+    for (const p of L.pattern || []) for (const r of p.rows) { const la = r[0].replace(/[[\]]/g, ''); if (laWords(la).some(w => normLa(w) === n)) return { la, en: r[1] }; }
+    return null;
+  }
+  const highlight = (la, word) => esc(la).replace(/\p{L}+/gu, w => normLa(w) === normLa(word) ? `<mark>${w}</mark>` : w);
+
+  function siblings(word, known) {
+    const e = lex(word); if (!e) return [];
+    return uniqBy([...LEXN.values()].filter(x => x.lemma === e.lemma && known.has(normLa(x.form)) && normLa(x.form) !== normLa(word)), x => normLa(x.form));
+  }
+  const isClause = s => laWords(s.la).some(w => { const e = lex(w); return e && VERB.has(e.lemma); });
+  const sentencesUpTo = idx => LESSONS.filter(l => l.index <= idx).flatMap(l => l.sentences);
+
+  function makeExercise(s, type, idx) {
+    const known = knownAt(idx);
+    const toks = laWords(s.la);
+    if (type === 'fill') {
+      if (!isClause(s) || s.fixed) type = 'le';
+      else {
+        const cands = toks.map((w, i) => ({ w, i, sib: siblings(w, known) })).filter(c => c.sib.length);
+        if (!cands.length) type = 'le';
+        else {
+          const c = pick(cands);
+          const opts = shuffle([c.w, ...shuffle(c.sib).slice(0, 2).map(x => x.form)]).map(f => f === c.w ? f : (/^\p{Lu}/u.test(c.w) ? f[0].toUpperCase() + f.slice(1) : f));
+          return { type: 'fill', s, blank: c.i, options: opts, answer: opts.indexOf(c.w), graded: true };
+        }
+      }
+    }
+    if (type === 'el' && toks.length > 8) type = 'le';
+    if (type === 'choose') {
+      const mine = new Set(enWords(s.en).map(normEn));
+      const pool = uniqBy(sentencesUpTo(idx).filter(x => x.en !== s.en && !(s.alt || []).includes(x.en)), x => x.en)
+        .map(x => ({ en: x.en, score: enWords(x.en).filter(w => mine.has(normEn(w))).length + Math.random() }))
+        .sort((a, b) => b.score - a.score).slice(0, 5);
+      if (pool.length < 2) type = 'le';
+      else {
+        const opts = shuffle([s.en, ...shuffle(pool).slice(0, 2).map(x => x.en)]);
+        return { type: 'choose', s, options: opts, answer: opts.indexOf(s.en), graded: true };
+      }
+    }
+    if (type === 'el') {
+      const ans = toks.map(laTileText);
+      const used = new Set(ans.map(normLa));
+      const sib = uniqBy(toks.flatMap(w => siblings(w, known)).map(x => x.form).filter(f => !used.has(normLa(f))), normLa);
+      const lessonWords = s.lesson.new.filter(f => !used.has(normLa(f)) && known.has(normLa(f)));
+      const others = [...known].filter(n => !used.has(n)).map(n => LEXN.get(n).form);
+      const nd = ans.length <= 3 ? 3 : 4;
+      const distract = uniqBy([...shuffle(sib), ...shuffle(lessonWords), ...shuffle(others)], normLa).slice(0, nd);
+      return { type: 'el', s, tiles: shuffle([...ans, ...distract]), graded: true };
+    }
+    // Latin → English word bank
+    const ans = enTilesOf(s.en);
+    const banned = new Set([...ans, ...(s.alt || []).flatMap(enWords)].map(normEn));
+    const pool = uniqBy(sentencesUpTo(idx).flatMap(x => enTilesOf(x.en)).filter(w => !banned.has(normEn(w))), normEn);
+    const near = pool.filter(w => ans.some(a => a.length > 3 && normEn(w).slice(0, 4) === normEn(a).slice(0, 4)));
+    const here = new Set(s.lesson.sentences.flatMap(x => enTilesOf(x.en)).map(normEn));
+    const local = pool.filter(w => here.has(normEn(w)));
+    const nd = ans.length <= 3 ? 3 : 4;
+    const distract = uniqBy([...shuffle(near).slice(0, 2), ...shuffle(local), ...shuffle(pool)], normEn).slice(0, nd);
+    return { type: 'le', s, tiles: shuffle([...ans, ...distract]), graded: true };
+  }
+
+  function buildLesson(L) {
+    const idx = L.index, known = knownAt(idx), steps = [];
+    const words = L.new.slice();
+    for (let g = 0; g < words.length; g += 3) {
+      const grp = words.slice(g, g + 3);
+      grp.forEach(w => steps.push({ type: 'intro', word: w, ex: exampleFor(w, L) }));
+      const target = pick(grp), tg = lex(target).en;
+      const others = shuffle([...known].map(n => LEXN.get(n)).filter(e => e.en !== tg && normLa(e.form) !== normLa(target)));
+      const preferred = others.filter(e => grp.some(w => normLa(w) === normLa(e.form)));
+      const opts = shuffle([target, ...uniqBy([...preferred, ...others], e => e.en).slice(0, 2).map(e => e.form)]);
+      steps.push({ type: 'pick', word: target, options: opts, answer: opts.indexOf(target), graded: true });
+    }
+    (L.pattern || []).forEach(p => steps.push({ type: 'pattern', rows: p.rows }));
+    const pairs = uniqBy(L.new.map(w => lex(w)), e => e.en).slice(0, 5);
+    if (pairs.length < 4) pairs.push(...uniqBy(shuffle([...knownAt(idx - 1)].map(n => LEXN.get(n))).filter(e => !pairs.some(p => p.en === e.en)), e => e.en).slice(0, 4 - pairs.length));
+    if (pairs.length >= 3) steps.push({ type: 'match', pairs, graded: true });
+    const order = ['le', 'choose', 'le', 'el', 'fill', 'le', 'el', 'fill'];
+    L.sentences.forEach((s, i) => steps.push(makeExercise(s, s.real && i === 0 ? 'le' : order[i % order.length], idx)));
+    // Top up with review from earlier lessons (most-missed first) so each lesson is about 3 minutes.
+    const graded = steps.filter(x => x.graded).length;
+    if (graded < 11 && idx > 0) {
+      const earlier = sentencesUpTo(idx - 1);
+      const byMiss = shuffle(earlier).sort((a, b) => (P.miss[b.key] || 0) - (P.miss[a.key] || 0));
+      byMiss.slice(0, 11 - graded).forEach((s, i) => { const ex = makeExercise(s, ['fill', 'el', 'le'][i % 3], idx); ex.review = true; steps.push(ex); });
+    }
+    return steps;
+  }
+
+  function buildPractice() {
+    const idx = lastDoneIndex(); if (idx < 0) return [];
+    const all = sentencesUpTo(idx);
+    const weighted = shuffle(all).sort((a, b) => (P.miss[b.key] || 0) - (P.miss[a.key] || 0) + (Math.random() - .5) * 2);
+    return weighted.slice(0, 12).map((s, i) => makeExercise(s, ['le', 'fill', 'el', 'choose'][i % 4], idx));
+  }
+
+  // ---------------------------------------------------------------- answer checking
+  function checkEn(ex, words) {
+    const got = words.map(normEn).join(' ');
+    return [ex.s.en, ...(ex.s.alt || [])].some(a => enWords(a).map(normEn).join(' ') === got);
+  }
+  const PREPS = new Set(['ad', 'in', 'cum', 'super', 'post', 'ante', 'e', 'ex', 'extra']);
+  // Latin order is free in simple sentences, but a preposition must stay before its noun.
+  function checkLa(ex, words) {
+    const want = laWords(ex.s.la).map(normLa), got = words.map(normLa);
+    if (got.join(' ') === want.join(' ')) return 'exact';
+    if (ex.s.fixed || got.length !== want.length) return false;
+    if ([...want].sort().join(' ') !== [...got].sort().join(' ')) return false;
+    for (let i = 0; i < want.length; i++) if (PREPS.has(want[i])) {
+      const ok = got.some((g, j) => g === want[i] && got[j + 1] === want[i + 1]); if (!ok) return false;
+    }
+    if (['et', 'vel'].includes(got[0]) && want[0] !== got[0]) return false;
+    if (['et', 'vel'].includes(got[got.length - 1])) return false;
+    return 'order';
+  }
+
+  // ---------------------------------------------------------------- views
+  let view = null; // current view cleanup
+  function setView(html, after) { if (view && view.cleanup) view.cleanup(); hideGloss(); app.innerHTML = html; view = after ? after() || {} : {}; window.scrollTo(0, 0); }
+
+  function shell(tab, inner) {
+    return `<header class="topbar"><div class="brand">Lingua Missalis<small>Latin from the General Instruction of the Roman Missal</small></div>
+      <span class="chip" title="Day streak">${I.flame}${streakNow()}</span><span class="chip" title="Experience">${I.star}${P.xp}</span></header>
+      <main class="main">${inner}</main>
+      <div class="tabbar"><nav>
+        <button type="button" data-go="#/" ${tab === 'learn' ? 'aria-current="page"' : ''}>${I.learn}Learn</button>
+        <button type="button" data-go="#/words" ${tab === 'words' ? 'aria-current="page"' : ''}>${I.words}Words</button>
+        <button type="button" data-go="#/about" ${tab === 'about' ? 'aria-current="page"' : ''}>${I.about}About</button>
+      </nav></div>`;
+  }
+  app.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) location.hash = g.dataset.go; });
+
+  function homeView() {
+    const nextL = LESSONS.find(l => !isDone(l));
+    const units = UNITS.map((u, ui) => `<section class="unit"><div class="unit-num">Unit ${ui + 1}</div>
+      <div class="unit-head"><h2>${esc(u.title)}</h2><span>${esc(u.blurb)}</span></div>
+      <div class="lessons">${u.lessons.map(l => {
+        const done = isDone(l), open = unlocked(l), next = l === nextL;
+        return `<button type="button" class="lesson-btn ${done ? 'done' : ''} ${next ? 'next' : ''}" ${open ? `data-go="#/lesson/${l.id}"` : 'disabled'}>
+          <span class="dot">${done ? '✓' : l.pos + 1}</span>
+          <span class="t"><b lang="la">${esc(l.title)}</b><small>${l.new.length} words · ${l.sentences.length} sentences${l.sentences.some(s => s.real) ? ' · full GIRM text' : ''}</small></span>
+          ${next ? '<span class="go">Start</span>' : ''}</button>`;
+      }).join('')}</div></section>`).join('');
+    const practice = lastDoneIndex() >= 0 ? `<div class="practice-card"><p><strong>Practice</strong>Review sentences you've learned, weakest first.</p><button type="button" class="btn small" data-go="#/practice">Practice</button></div>` : '';
+    setView(shell('learn', practice + units), () => {
+      const nb = app.querySelector('.lesson-btn.next');
+      if (nb && lastDoneIndex() >= 0) nb.scrollIntoView({ block: 'center' });
+    });
+  }
+
+  function wordsView() {
+    const idx = lastDoneIndex();
+    const words = [...INTRO].filter(([, i]) => i <= idx).map(([n]) => LEXN.get(n));
+    const list = words.length ? `<input class="search" type="search" placeholder="Search words" aria-label="Search words">
+      <ul class="wordlist">${words.map(e => `<li data-w="${esc(normLa(e.form))} ${esc(e.en.toLowerCase())}"><button type="button" aria-expanded="false" data-word="${esc(e.form)}">
+        <span class="la">${esc(e.form)}</span><span class="g">${esc(e.en)}</span><span class="n">${FREQ[e.form] ? `×${FREQ[e.form]} in GIRM` : ''}</span></button></li>`).join('')}</ul>`
+      : '<p class="empty">Words you learn will appear here, with how often each one occurs in the GIRM.</p>';
+    setView(shell('words', `<h1 class="prompt-title" style="margin-bottom:.75rem">Your words <span class="chip">${words.length}</span></h1>${list}`), () => {
+      const q = app.querySelector('.search');
+      if (q) q.addEventListener('input', () => { const v = normLa(q.value.trim()); app.querySelectorAll('.wordlist li').forEach(li => { li.hidden = v && !li.dataset.w.includes(v); }); });
+      app.querySelectorAll('[data-word]').forEach(b => b.addEventListener('click', () => {
+        const li = b.parentElement, open = li.querySelector('.uses');
+        if (open) { open.remove(); b.setAttribute('aria-expanded', 'false'); return; }
+        const n = normLa(b.dataset.word);
+        const uses = sentencesUpTo(idx).filter(s => laWords(s.la).some(w => normLa(w) === n)).slice(0, 4);
+        const d = document.createElement('div'); d.className = 'uses';
+        d.innerHTML = uses.map(s => `<p><span class="la">${highlight(s.la, b.dataset.word)}</span> — ${esc(s.en)} ${sourceBadge(s)}</p>`).join('') || '<p>—</p>';
+        li.appendChild(d); b.setAttribute('aria-expanded', 'true');
+      }));
+    });
+  }
+
+  function aboutView() {
+    setView(shell('about', `<div class="prose">
+      <h1 class="prompt-title">About</h1>
+      <p>Lingua Missalis teaches Latin using only the vocabulary and grammatical forms of the <i>Institutio Generalis Missalis Romani</i> (2002), the General Instruction of the Roman Missal. Every Latin word form in the course occurs in that document.</p>
+      <p>Lessons take about three minutes. They teach by example rather than by rules: new forms appear side by side with forms you already know, with the changing endings highlighted. Tap any Latin word in an exercise to see what it means.</p>
+      <h2>Where the sentences come from</h2>
+      <ul class="legend">
+        <li><span class="badge real">GIRM ¶124</span><span>Word for word from that paragraph.</span></li>
+        <li><span class="badge real">From GIRM ¶175</span><span>A real GIRM sentence with some words left out. Nothing is reordered or changed. Tap the label to see the full sentence.</span></li>
+        <li><span class="badge">Practice sentence</span><span>A few short sentences built from GIRM words to show a contrast.</span></li>
+      </ul>
+      <p>English answers use the terms of the 2011 English translation (Priest, Deacon, ambo, chair, Collect). For full GIRM sentences, the answer is the official 2011 English wording.</p>
+      <h2>Pronunciation</h2>
+      <p>The app does not read Latin aloud yet: no device voice pronounces ecclesiastical Latin correctly. Recorded audio may be added later.</p>
+      <h2>Your progress</h2>
+      <p>Progress is saved on this device only. ${LESSONS.filter(isDone).length} of ${LESSONS.length} lessons complete.</p>
+      <p><button type="button" class="btn ghost small" id="reset">Reset progress</button></p>
+    </div>`), () => {
+      app.querySelector('#reset').addEventListener('click', () => { if (confirm('Erase all progress on this device?')) { localStorage.removeItem(KEY); P = load(); homeView(); location.hash = '#/'; } });
+    });
+  }
+
+  // ---------------------------------------------------------------- lesson player
+  function playerView(steps, meta) {
+    if (!steps.length) { location.hash = '#/'; return; }
+    const queue = steps.slice();
+    let i = 0, firstTry = 0, gradedSeen = 0, mistakes = 0;
+    const t0 = Date.now();
+    const totalGraded = () => queue.filter(s => s.graded).length;
+    const doneGraded = () => queue.slice(0, i).filter(s => s.graded).length;
+
+    setView(`<div class="player"><div class="player-top"><button class="icon-btn" type="button" id="quit" aria-label="Quit lesson">${I.close}</button>
+      <div class="bar" role="progressbar" aria-label="Lesson progress"><i></i></div></div>
+      <section class="stage" id="stage"></section><footer class="footer" id="footer"></footer></div>`, () => {
+      const stage = app.querySelector('#stage'), footer = app.querySelector('#footer'), bar = app.querySelector('.bar i');
+      app.querySelector('#quit').addEventListener('click', () => { if (i === 0 || confirm('Quit this lesson? Your progress in it will be lost.')) location.hash = '#/'; });
+      let current = null;
+      const onKey = e => {
+        if (document.querySelector('.sheet-backdrop')) return;
+        if (e.target.matches('input, textarea')) return;
+        if (e.key === 'Enter') { const b = footer.querySelector('.btn:not(:disabled)'); if (b) { e.preventDefault(); b.click(); } return; }
+        if (current && current.key) current.key(e);
+      };
+      document.addEventListener('keydown', onKey);
+
+      function progress() { const t = totalGraded(); bar.style.width = (t ? Math.round(100 * doneGraded() / t) : 0) + '%'; }
+
+      function next() {
+        progress();
+        if (i >= queue.length) return finish();
+        const step = queue[i];
+        footer.className = 'footer';
+        current = render(step, stage, footer, result);
+        const f = stage.querySelector('button.choice, button.tile, .btn'); if (f && matchMedia('(hover: hover)').matches) { /* keep focus on body for keyboard shortcuts */ }
+      }
+      function result(step, ok, info) {
+        if (step.graded) {
+          if (!step.retry) { gradedSeen++; if (ok) firstTry++; }
+          if (!ok) { mistakes++; if (step.s) P.miss[step.s.key] = (P.miss[step.s.key] || 0) + 1; if (!step.retry) queue.push({ ...step, retry: true }); }
+          else if (step.s && P.miss[step.s.key] && !step.retry) P.miss[step.s.key] = Math.max(0, P.miss[step.s.key] - 1);
+        }
+        if (info === false) { i++; next(); return; } // ungraded cards & match continue directly
+        footer.className = 'footer ' + (ok ? 'fb-ok' : 'fb-bad');
+        footer.innerHTML = `<div class="fb">${info}</div><button class="btn block ${ok ? 'ok' : 'bad'}" type="button" id="cont">Continue</button>`;
+        footer.querySelector('#cont').addEventListener('click', () => { i++; next(); });
+        footer.querySelector('#cont').focus({ preventScroll: true });
+        progress(); if (step.graded) bar.style.width = Math.round(100 * (doneGraded() + 1) / totalGraded()) + '%';
+      }
+      function finish() {
+        document.removeEventListener('keydown', onKey);
+        const secs = Math.round((Date.now() - t0) / 1000);
+        const acc = gradedSeen ? Math.round(100 * firstTry / gradedSeen) : 100;
+        const xp = firstTry + (meta.lesson ? 5 : 2);
+        P.xp += xp; bumpStreak();
+        if (meta.lesson) { const d = P.done[meta.lesson.id] || { n: 0, best: 0 }; P.done[meta.lesson.id] = { n: d.n + 1, best: Math.max(d.best, acc) }; }
+        save();
+        bar.style.width = '100%';
+        const nextL = meta.lesson && LESSONS[meta.lesson.index + 1];
+        stage.innerHTML = `<div class="finish"><p class="kicker">${meta.lesson ? 'Lesson complete' : 'Practice complete'}</p><h2 lang="la">${acc >= 90 ? 'Optime!' : acc >= 70 ? 'Bene!' : 'Perge!'}</h2>
+          <div class="stats"><div class="stat"><b>${acc}%</b><span>first-try accuracy</span></div><div class="stat"><b>${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}</b><span>time</span></div><div class="stat"><b>+${xp}</b><span>XP</span></div></div>
+          ${meta.lesson && meta.lesson.unit !== undefined ? `<p class="src">${esc(UNITS[meta.lesson.unit].title)} · <span lang="la">${esc(meta.lesson.title)}</span></p>` : ''}</div>`;
+        footer.className = 'footer';
+        footer.innerHTML = `<button class="btn block" type="button" id="cont">${nextL ? 'Continue' : 'Done'}</button>`;
+        footer.querySelector('#cont').addEventListener('click', () => { location.hash = '#/'; });
+        footer.querySelector('#cont').focus({ preventScroll: true });
+        current = null;
+      }
+      next();
+      return { cleanup: () => document.removeEventListener('keydown', onKey) };
+    });
+  }
+
+  // Each renderer fills stage + footer and calls done(step, ok, feedbackHtml | false).
+  function render(step, stage, footer, done) {
+    const R = { intro: rIntro, pattern: rPattern, pick: rPick, match: rMatch, choose: rChoose, fill: rFill, le: rBank, el: rBank }[step.type];
+    return R(step, stage, footer, done) || {};
+  }
+  function primary(footer, label, onClick, disabled = false) {
+    footer.innerHTML = `<button class="btn block" type="button" id="primary" ${disabled ? 'disabled' : ''}>${label}</button>`;
+    const b = footer.querySelector('#primary'); b.addEventListener('click', onClick); return b;
+  }
+  const praise = () => pick(['Excellent!', 'Correct!', 'Well done!', 'Bene!', 'Optime!', 'Right!']);
+
+  function rIntro(step, stage, footer, done) {
+    const e = lex(step.word);
+    stage.innerHTML = `<p class="kicker">New word</p><div class="card newword">
+      <p class="big" lang="la">${esc(e.form)}</p><p class="gloss">${esc(e.en)}</p>
+      ${step.ex ? `<div class="example"><p class="la" lang="la">${highlight(step.ex.la, step.word)}</p><p class="en">${esc(step.ex.en)}</p>${step.ex.s ? sourceBadge(step.ex.s) : ''}</div>` : ''}</div>`;
+    primary(footer, 'Continue', () => done(step, true, false)).focus({ preventScroll: true });
+  }
+  function rPattern(step, stage, footer, done) {
+    stage.innerHTML = `<p class="kicker">Notice</p><h2 class="prompt-title">Compare</h2><div class="card pattern"><div class="pattern-rows">${step.rows.map(r =>
+      `<div><p class="la" lang="la">${esc(r[0]).replace(/\[([^\]]+)\]/g, '<mark>$1</mark>')}</p><p class="en">${esc(r[1])}</p></div>`).join('')}</div></div>`;
+    primary(footer, 'Continue', () => done(step, true, false)).focus({ preventScroll: true });
+  }
+
+  function choiceList(options, cls, render = esc) {
+    return `<div class="choices" role="group">${options.map((o, k) => `<button type="button" class="choice ${cls}" aria-pressed="false" data-k="${k}"><span class="k">${k + 1}</span><span>${render(o)}</span></button>`).join('')}</div>`;
+  }
+  function wireChoices(stage, footer, onCheck) {
+    let sel = -1;
+    const btn = primary(footer, 'Check', () => onCheck(sel), true);
+    const choose = k => { sel = k; stage.querySelectorAll('.choice').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.k === k))); btn.disabled = false; };
+    stage.querySelectorAll('.choice').forEach(b => b.addEventListener('click', () => choose(+b.dataset.k)));
+    return { key: e => { const n = parseInt(e.key, 10); if (n >= 1 && n <= stage.querySelectorAll('.choice').length && !footer.querySelector('#cont')) choose(n - 1); } };
+  }
+  function lock(stage) { stage.querySelectorAll('.choice, .tile').forEach(b => { b.disabled = true; }); }
+
+  function rPick(step, stage, footer, done) {
+    const e = lex(step.word);
+    stage.innerHTML = `<p class="kicker">Choose</p><h2 class="prompt-title">Which word means “${esc(e.en)}”?</h2>${choiceList(step.options, 'la')}`;
+    return wireChoices(stage, footer, sel => {
+      lock(stage); const ok = sel === step.answer;
+      done(step, ok, ok ? `<h3>${praise()}</h3><p><span class="la">${esc(e.form)}</span> = ${esc(e.en)}</p>` : `<h3>Not quite</h3><p><span class="la">${esc(e.form)}</span> = ${esc(e.en)}</p>`);
+    });
+  }
+
+  function rChoose(step, stage, footer, done) {
+    stage.innerHTML = `<p class="kicker">Choose</p><h2 class="prompt-title">What does this mean?</h2><div>${laSentence(step.s.la)}${sourceBadge(step.s)}</div>${choiceList(step.options, '')}`;
+    return wireChoices(stage, footer, sel => {
+      lock(stage); const ok = sel === step.answer;
+      done(step, ok, `<h3>${ok ? praise() : 'Not quite'}</h3>${ok ? '' : `<p>${esc(step.s.en)}</p>`}${sourceDetail(step.s)}`);
+    });
+  }
+
+  function rFill(step, stage, footer, done) {
+    const toks = laWords(step.s.la); let k = -1;
+    const shown = esc(step.s.la).replace(/\p{L}+/gu, w => (++k === step.blank) ? '<span class="blank">?</span>' : w);
+    stage.innerHTML = `<p class="kicker">Complete</p><h2 class="prompt-title">Choose the missing word</h2>
+      <div><p class="sentence la" lang="la">${shown}</p><p class="src">${esc(step.s.en)}</p>${sourceBadge(step.s)}</div>${choiceList(step.options, 'la')}`;
+    return wireChoices(stage, footer, sel => {
+      lock(stage); const ok = sel === step.answer;
+      stage.querySelector('.blank').textContent = toks[step.blank];
+      done(step, ok, `<h3>${ok ? praise() : 'Not quite'}</h3><p class="la">${highlight(step.s.la, toks[step.blank])}</p>${sourceDetail(step.s)}`);
+    });
+  }
+
+  function rMatch(step, stage, footer, done) {
+    const left = shuffle(step.pairs), right = shuffle(step.pairs);
+    stage.innerHTML = `<p class="kicker">Match</p><h2 class="prompt-title">Tap the matching pairs</h2>
+      <div class="match">${left.map((e, k) => `<button type="button" class="choice la" data-side="l" data-id="${esc(e.form)}" aria-pressed="false">${esc(e.form)}</button>
+        <button type="button" class="choice" data-side="r" data-id="${esc(right[k].form)}" aria-pressed="false">${esc(right[k].en)}</button>`).join('')}</div>`;
+    let sel = null, left2 = step.pairs.length, errs = 0;
+    footer.innerHTML = '<p class="src" style="text-align:center;margin:.4rem 0">Match all pairs to continue</p>';
+    stage.querySelectorAll('.match .choice').forEach(b => b.addEventListener('click', () => {
+      if (!sel || sel.dataset.side === b.dataset.side) { stage.querySelectorAll(`[data-side="${b.dataset.side}"]`).forEach(x => x.setAttribute('aria-pressed', 'false')); sel = b; b.setAttribute('aria-pressed', 'true'); return; }
+      if (sel.dataset.id === b.dataset.id) {
+        [sel, b].forEach(x => { x.classList.add('gone'); x.setAttribute('aria-pressed', 'false'); }); sel = null;
+        if (--left2 === 0) done(step, errs === 0, `<h3>${errs === 0 ? praise() : 'All matched'}</h3><p>${step.pairs.map(e => `<span class="la">${esc(e.form)}</span> = ${esc(e.en)}`).join(' · ')}</p>`);
+      } else {
+        errs++; const a = sel; sel = null; [a, b].forEach(x => { x.classList.add('wrong'); x.setAttribute('aria-pressed', 'false'); setTimeout(() => x.classList.remove('wrong'), 350); });
+      }
+    }));
+  }
+
+  function rBank(step, stage, footer, done) {
+    const toLatin = step.type === 'el';
+    const tiles = step.tiles.map((t, id) => ({ t, id }));
+    const answer = [];
+    stage.innerHTML = `<p class="kicker">${toLatin ? 'Translate into Latin' : 'Translate'}</p>
+      <div class="speech"><div>${toLatin ? `<p class="en-prompt">${esc(step.s.en)}</p>` : laSentence(step.s.la)}${sourceBadge(step.s)}</div></div>
+      <div class="answer" aria-label="Your answer"></div><div class="bank" aria-label="Word bank">${tiles.map(x => `<button type="button" class="tile ${toLatin ? 'la' : ''}" data-id="${x.id}">${esc(x.t)}</button>`).join('')}</div>`;
+    const ansEl = stage.querySelector('.answer'), bank = stage.querySelector('.bank');
+    const btn = primary(footer, 'Check', check, true);
+    let locked = false;
+    function draw() {
+      ansEl.innerHTML = answer.map(id => `<button type="button" class="tile ${toLatin ? 'la' : ''}" data-a="${id}">${esc(tiles[id].t)}</button>`).join('');
+      bank.querySelectorAll('.tile').forEach(b => b.classList.toggle('used', answer.includes(+b.dataset.id)));
+      btn.disabled = !answer.length || locked;
+    }
+    bank.addEventListener('click', e => { const b = e.target.closest('.tile'); if (!b || locked || answer.includes(+b.dataset.id)) return; answer.push(+b.dataset.id); draw(); });
+    ansEl.addEventListener('click', e => { const b = e.target.closest('.tile'); if (!b || locked) return; answer.splice(answer.indexOf(+b.dataset.a), 1); draw(); });
+    function check() {
+      locked = true; lock(stage); btn.disabled = true;
+      const words = answer.map(id => tiles[id].t);
+      if (toLatin) {
+        const r = checkLa(step, words);
+        done(step, !!r, r ? `<h3>${praise()}</h3>${r === 'order' ? `<p>Your word order works too. The GIRM's order: <span class="la">${esc(step.s.la)}</span></p>` : `<p class="la">${esc(step.s.la)}</p>`}${sourceDetail(step.s)}`
+          : `<h3>Correct answer:</h3><p class="la">${esc(step.s.la)}</p>${sourceDetail(step.s)}`);
+      } else {
+        const ok = checkEn(step, words);
+        done(step, ok, ok ? `<h3>${praise()}</h3>${sourceDetail(step.s)}` : `<h3>Correct answer:</h3><p>${esc(step.s.en)}</p>${sourceDetail(step.s)}`);
+      }
+    }
+    return {
+      key: e => {
+        if (locked) return;
+        if (e.key === 'Backspace' && answer.length) { e.preventDefault(); answer.pop(); draw(); return; }
+        const n = parseInt(e.key, 10);
+        if (n >= 1 && n <= 9) { const free = tiles.filter(x => !answer.includes(x.id)); const b = bank.querySelectorAll('.tile')[n - 1]; if (b && !answer.includes(+b.dataset.id)) { answer.push(+b.dataset.id); draw(); } void free; }
+      },
+    };
+  }
+
+  // ---------------------------------------------------------------- router
+  function route() {
+    const h = location.hash || '#/';
+    let m;
+    if ((m = h.match(/^#\/lesson\/(\w+)$/))) {
+      const L = LESSONS.find(l => l.id === m[1]);
+      if (!L || !unlocked(L)) { location.hash = '#/'; return; }
+      playerView(buildLesson(L), { lesson: L });
+    } else if (h === '#/practice') playerView(buildPractice(), {});
+    else if (h === '#/words') wordsView();
+    else if (h === '#/about') aboutView();
+    else homeView();
+  }
+  window.addEventListener('hashchange', route);
+  route();
+
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('sw.js').catch(() => { /* offline support unavailable */ });
+  }
+})();
