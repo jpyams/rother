@@ -491,7 +491,7 @@
 
   function rFill(step, stage, footer, done) {
     const toks = laWords(step.s.la); let k = -1;
-    const shown = esc(step.s.la).replace(/\p{L}+/gu, w => (++k === step.blank) ? '<span class="blank">?</span>' : w);
+    const shown = esc(step.s.la).replace(/\p{L}+/gu, w => (++k === step.blank) ? '<span class="blank" aria-label="missing word"></span>' : w);
     stage.innerHTML = `<p class="kicker">Complete</p><h2 class="prompt-title">Choose the missing word</h2>
       ${step.ref ? `<div class="ref"><p class="la" lang="la">${esc(step.ref.la)}</p><p class="src">${esc(step.ref.en)}</p></div>` : ''}
       <div><p class="sentence la" lang="la">${shown}</p><p class="src">${esc(step.s.en)}</p></div>${choiceList(step.options, 'la')}`;

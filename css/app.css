@@ -141,7 +141,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .choice .k { flex: none; width: 1.6rem; height: 1.6rem; border-radius: 6px; border: 1px solid var(--line); display: grid; place-items: center; font-size: .8rem; color: var(--ink-2); }
 .choice[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
 .choice.la { font-family: var(--latin); font-size: 1.2rem; }
-.blank { display: inline-block; min-width: 4.5em; border-bottom: 2px solid var(--accent); text-align: center; color: var(--accent); }
+.blank { display: inline-block; min-width: 4.5em; min-height: 1.1em; vertical-align: -.15em; border-bottom: 2px solid var(--accent); text-align: center; color: var(--accent); }
 
 /* match */
 .match { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }

@@ -41,6 +41,8 @@ node tools/validate.mjs --write
 
 With `--write` it also regenerates `js/freq.js`.
 
+Planning: `node tools/plan.mjs 20` plans the next lessons the targeted way. At each step it adds the word forms that make the most GIRM text fully readable, then groups them into lessons and units with the real sentences each lesson unlocks. It writes `docs/plan.md`; re-run it after adding lessons.
+
 Authoring helpers:
 
 - `node tools/find.mjs "sacerdos sedem petit"` finds a phrase and prints its paragraph and the 2011 English for that paragraph.
