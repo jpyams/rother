@@ -36,6 +36,38 @@
   }
   const laTileText = w => (lex(w) || { form: w }).form;
 
+  // Expand an answer pattern: {a|b} = one of, [x] = optional. Returns plain strings.
+  function expand(p) {
+    const parse = (str, i, stop) => { // returns [alternatives(list of strings), nextIndex]
+      let alts = [''], options = [];
+      while (i < str.length && !stop.includes(str[i])) {
+        const ch = str[i];
+        if (ch === '{' || ch === '[') {
+          const close = ch === '{' ? '}' : ']'; let group = []; i++;
+          for (;;) { const [a, j] = parse(str, i, '|' + close); group.push(...a); i = j; if (str[i] === close) { i++; break; } i++; }
+          if (ch === '[') group.push('');
+          alts = alts.flatMap(x => group.map(g => x + g));
+        } else { alts = alts.map(x => x + ch); i++; }
+        if (alts.length > 4000) alts = alts.slice(0, 4000);
+      }
+      options = alts; return [options, i];
+    };
+    return parse(p, 0, '')[0];
+  }
+  // Normalize an English answer: case and punctuation ignored, "O" optional, "and the" = "and".
+  function canonEn(words) {
+    const w = words.map(normEn).filter(x => x !== 'o');
+    return w.filter((x, i) => !(x === 'the' && w[i - 1] === 'and')).join(' ');
+  }
+  const ACC = new Map();
+  function accepted(s) {
+    if (!ACC.has(s.key)) {
+      const variants = [s.en, ...(s.alt || []).flatMap(expand)];
+      ACC.set(s.key, { set: new Set(variants.map(v => canonEn(enWords(v)))), words: new Set(variants.flatMap(v => enWords(v).map(normEn))) });
+    }
+    return ACC.get(s.key);
+  }
+
   // ---------------------------------------------------------------- progress
   const KEY = 'lingua-missalis-v1';
   const today = () => new Date().toLocaleDateString('en-CA');
@@ -64,32 +96,6 @@
     words: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h10M4 18h13"/></svg>',
     about: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
   };
-
-  // ---------------------------------------------------------------- source labels
-  function sourceBadge(s) {
-    if (s.p) return `<button class="badge real" data-src="${esc(s.key)}" type="button">GIRM ¶${s.p}</button>`;
-    if (s.src) return `<button class="badge real" data-src="${esc(s.key)}" type="button">From GIRM ¶${s.src.p}</button>`;
-    return `<button class="badge" data-src="${esc(s.key)}" type="button">Practice sentence</button>`;
-  }
-  // Mark the words of a simplified sentence inside its full GIRM source.
-  function markSource(s) {
-    const keep = laWords(s.la).map(normLa); let i = 0;
-    return esc(s.src.la).replace(/\p{L}+/gu, w => (i < keep.length && normLa(w) === keep[i]) ? (i++, `<mark>${w}</mark>`) : w);
-  }
-  function sourceDetail(s) {
-    if (s.p) return `<p class="src">Word for word from the GIRM, paragraph ${s.p}.${s.real ? ' English: the 2011 official translation.' : ''}</p>`;
-    if (s.src) return `<p class="src">Simplified from GIRM ¶${s.src.p}: <span class="la">${markSource(s)}</span></p>`;
-    return '<p class="src">A practice sentence built only from words and forms found in the GIRM.</p>';
-  }
-  function openSourceSheet(key) {
-    const s = findSentence(key); if (!s) return;
-    let body;
-    if (s.src) body = `<p>This sentence keeps only some of the words of a real sentence from the GIRM, without changing them or their order. The kept words are highlighted:</p><p class="la">${markSource(s)}</p><p class="src">General Instruction of the Roman Missal, ¶${s.src.p}</p>`;
-    else if (s.p) body = `<p>These words appear exactly like this in the General Instruction of the Roman Missal, paragraph ${s.p}.</p>${s.real ? '<p>The English given is the 2011 official translation.</p>' : ''}`;
-    else body = '<p>This sentence was put together for practice, using only words and word forms that occur in the GIRM.</p>';
-    sheet(`<h3>Source</h3><p class="la">${esc(s.la)}</p>${body}`);
-  }
-  const findSentence = key => { for (const l of LESSONS) for (const s of l.sentences) if (s.key === key) return s; return null; };
 
   function confirmSheet(title, text, okLabel, onOk) {
     const bd = sheet(`<h3>${esc(title)}</h3><p>${esc(text)}</p><p><button class="btn block bad" type="button" data-ok>${esc(okLabel)}</button></p>`, 'Cancel');
@@ -123,7 +129,6 @@
   document.addEventListener('click', e => {
     const w = e.target.closest('.w'); if (w) { if (w.classList.contains('open')) hideGloss(); else showGloss(w); return; }
     hideGloss();
-    const b = e.target.closest('[data-src]'); if (b) openSourceSheet(b.dataset.src);
   });
   window.addEventListener('scroll', hideGloss, { passive: true });
 
@@ -162,7 +167,8 @@
     if (type === 'el' && toks.length > 8) type = 'le';
     if (type === 'choose') {
       const mine = new Set(enWords(s.en).map(normEn));
-      const pool = uniqBy(sentencesUpTo(idx).filter(x => x.en !== s.en && !(s.alt || []).includes(x.en)), x => x.en)
+      const ok = accepted(s).set;
+      const pool = uniqBy(sentencesUpTo(idx).filter(x => !ok.has(canonEn(enWords(x.en)))), x => x.en)
         .map(x => ({ en: x.en, score: enWords(x.en).filter(w => mine.has(normEn(w))).length + Math.random() }))
         .sort((a, b) => b.score - a.score).slice(0, 5);
       if (pool.length < 2) type = 'le';
@@ -183,7 +189,7 @@
     }
     // Latin → English word bank
     const ans = enTilesOf(s.en);
-    const banned = new Set([...ans, ...(s.alt || []).flatMap(enWords)].map(normEn));
+    const banned = new Set([...ans.map(normEn), ...accepted(s).words]);
     const pool = uniqBy(sentencesUpTo(idx).flatMap(x => enTilesOf(x.en)).filter(w => !banned.has(normEn(w))), normEn);
     const near = pool.filter(w => ans.some(a => a.length > 3 && normEn(w).slice(0, 4) === normEn(a).slice(0, 4)));
     const here = new Set(s.lesson.sentences.flatMap(x => enTilesOf(x.en)).map(normEn));
@@ -229,22 +235,28 @@
   }
 
   // ---------------------------------------------------------------- answer checking
-  function checkEn(ex, words) {
-    const got = words.map(normEn).join(' ');
-    return [ex.s.en, ...(ex.s.alt || [])].some(a => enWords(a).map(normEn).join(' ') === got);
-  }
+  function checkEn(ex, words) { return accepted(ex.s).set.has(canonEn(words)); }
   const PREPS = new Set(['ad', 'in', 'cum', 'super', 'post', 'ante', 'e', 'ex', 'extra']);
   // Latin order is free in simple sentences, but a preposition must stay before its noun.
+  // Latin word order is free, within limits that keep the sentence valid:
+  // a preposition comes before its noun, "et"/"vel" never ends the sentence, a word never
+  // follows an "et"/"vel" it preceded… and quoted words after a colon (a liturgical formula)
+  // stay together in their order.
   function checkLa(ex, words) {
     const want = laWords(ex.s.la).map(normLa), got = words.map(normLa);
     if (got.join(' ') === want.join(' ')) return 'exact';
-    if (ex.s.fixed || got.length !== want.length) return false;
-    if ([...want].sort().join(' ') !== [...got].sort().join(' ')) return false;
-    for (let i = 0; i < want.length; i++) if (PREPS.has(want[i])) {
-      const ok = got.some((g, j) => g === want[i] && got[j + 1] === want[i + 1]); if (!ok) return false;
+    if (got.length !== want.length || [...want].sort().join(' ') !== [...got].sort().join(' ')) return false;
+    for (let i = 0; i < want.length - 1; i++) if (PREPS.has(want[i])) {
+      const p = got.indexOf(want[i]), o = got.indexOf(want[i + 1]); if (p < 0 || o < p) return false;
     }
-    if (['et', 'vel'].includes(got[0]) && want[0] !== got[0]) return false;
-    if (['et', 'vel'].includes(got[got.length - 1])) return false;
+    const last = got[got.length - 1];
+    if (['et', 'vel'].includes(last) && last !== want[want.length - 1]) return false;
+    if (['et', 'vel'].includes(got[0]) && got[0] !== want[0]) return false;
+    const colon = ex.s.la.indexOf(':');
+    if (colon >= 0) {
+      const quote = laWords(ex.s.la.slice(colon)).map(normLa).join(' ');
+      if (!(' ' + got.join(' ') + ' ').includes(' ' + quote + ' ')) return false;
+    }
     return 'order';
   }
 
@@ -298,7 +310,7 @@
         const n = normLa(b.dataset.word);
         const uses = sentencesUpTo(idx).filter(s => laWords(s.la).some(w => normLa(w) === n)).slice(0, 4);
         const d = document.createElement('div'); d.className = 'uses';
-        d.innerHTML = uses.map(s => `<p><span class="la">${highlight(s.la, b.dataset.word)}</span> — ${esc(s.en)} ${sourceBadge(s)}</p>`).join('') || '<p>—</p>';
+        d.innerHTML = uses.map(s => `<p><span class="la">${highlight(s.la, b.dataset.word)}</span> — ${esc(s.en)}</p>`).join('') || '<p>—</p>';
         li.appendChild(d); b.setAttribute('aria-expanded', 'true');
       }));
     });
@@ -310,12 +322,8 @@
       <p>Lingua Missalis teaches Latin using only the vocabulary and grammatical forms of the <i>Institutio Generalis Missalis Romani</i> (2002), the General Instruction of the Roman Missal. Every Latin word form in the course occurs in that document.</p>
       <p>Lessons take about three minutes. They teach by example rather than by rules: new forms appear side by side with forms you already know, with the changing endings highlighted. Tap any Latin word in an exercise to see what it means.</p>
       <h2>Where the sentences come from</h2>
-      <ul class="legend">
-        <li><span class="badge real">GIRM ¶124</span><span>Word for word from that paragraph.</span></li>
-        <li><span class="badge real">From GIRM ¶175</span><span>A real GIRM sentence with some words left out. Nothing is reordered or changed. Tap the label to see the full sentence.</span></li>
-        <li><span class="badge">Practice sentence</span><span>A few short sentences built from GIRM words to show a contrast.</span></li>
-      </ul>
-      <p>English answers use the terms of the 2011 English translation (Priest, Deacon, ambo, chair, Collect). For full GIRM sentences, the answer is the official 2011 English wording.</p>
+      <p>Almost every sentence is taken from the GIRM, either word for word or with some words left out. A few short sentences were put together from GIRM words to show a contrast.</p>
+      <p>Any valid translation is accepted, not only the one shown. English answers use the terms of the 2011 English translation (Priest, Deacon, ambo, chair, Collect).</p>
       <h2>Pronunciation</h2>
       <p>The app does not read Latin aloud yet: no device voice pronounces ecclesiastical Latin correctly. Recorded audio may be added later.</p>
       <h2>Your progress</h2>
@@ -411,7 +419,7 @@
     const e = lex(step.word);
     stage.innerHTML = `<p class="kicker">New word</p><div class="card newword">
       <p class="big" lang="la">${esc(e.form)}</p><p class="gloss">${esc(e.en)}</p>
-      ${step.ex ? `<div class="example"><p class="la" lang="la">${highlight(step.ex.la, step.word)}</p><p class="en">${esc(step.ex.en)}</p>${step.ex.s ? sourceBadge(step.ex.s) : ''}</div>` : ''}</div>`;
+      ${step.ex ? `<div class="example"><p class="la" lang="la">${highlight(step.ex.la, step.word)}</p><p class="en">${esc(step.ex.en)}</p></div>` : ''}</div>`;
     primary(footer, 'Continue', () => done(step, true, false)).focus({ preventScroll: true });
   }
   function rPattern(step, stage, footer, done) {
@@ -442,10 +450,10 @@
   }
 
   function rChoose(step, stage, footer, done) {
-    stage.innerHTML = `<p class="kicker">Choose</p><h2 class="prompt-title">What does this mean?</h2><div>${laSentence(step.s.la)}${sourceBadge(step.s)}</div>${choiceList(step.options, '')}`;
+    stage.innerHTML = `<p class="kicker">Choose</p><h2 class="prompt-title">What does this mean?</h2><div>${laSentence(step.s.la)}</div>${choiceList(step.options, '')}`;
     return wireChoices(stage, footer, sel => {
       lock(stage); const ok = sel === step.answer;
-      done(step, ok, `<h3>${ok ? praise() : 'Not quite'}</h3>${ok ? '' : `<p>${esc(step.s.en)}</p>`}${sourceDetail(step.s)}`);
+      done(step, ok, `<h3>${ok ? praise() : 'Not quite'}</h3>${ok ? '' : `<p>${esc(step.s.en)}</p>`}`);
     });
   }
 
@@ -453,11 +461,11 @@
     const toks = laWords(step.s.la); let k = -1;
     const shown = esc(step.s.la).replace(/\p{L}+/gu, w => (++k === step.blank) ? '<span class="blank">?</span>' : w);
     stage.innerHTML = `<p class="kicker">Complete</p><h2 class="prompt-title">Choose the missing word</h2>
-      <div><p class="sentence la" lang="la">${shown}</p><p class="src">${esc(step.s.en)}</p>${sourceBadge(step.s)}</div>${choiceList(step.options, 'la')}`;
+      <div><p class="sentence la" lang="la">${shown}</p><p class="src">${esc(step.s.en)}</p></div>${choiceList(step.options, 'la')}`;
     return wireChoices(stage, footer, sel => {
       lock(stage); const ok = sel === step.answer;
       stage.querySelector('.blank').textContent = toks[step.blank];
-      done(step, ok, `<h3>${ok ? praise() : 'Not quite'}</h3><p class="la">${highlight(step.s.la, toks[step.blank])}</p>${sourceDetail(step.s)}`);
+      done(step, ok, `<h3>${ok ? praise() : 'Not quite'}</h3><p class="la">${highlight(step.s.la, toks[step.blank])}</p>`);
     });
   }
 
@@ -484,7 +492,7 @@
     const tiles = step.tiles.map((t, id) => ({ t, id }));
     const answer = [];
     stage.innerHTML = `<p class="kicker">${toLatin ? 'Translate into Latin' : 'Translate'}</p>
-      <div class="speech"><div>${toLatin ? `<p class="en-prompt">${esc(step.s.en)}</p>` : laSentence(step.s.la)}${sourceBadge(step.s)}</div></div>
+      <div class="speech"><div>${toLatin ? `<p class="en-prompt">${esc(step.s.en)}</p>` : laSentence(step.s.la)}</div></div>
       <div class="answer" aria-label="Your answer"></div><div class="bank" aria-label="Word bank">${tiles.map(x => `<button type="button" class="tile ${toLatin ? 'la' : ''}" data-id="${x.id}">${esc(x.t)}</button>`).join('')}</div>`;
     const ansEl = stage.querySelector('.answer'), bank = stage.querySelector('.bank');
     const btn = primary(footer, 'Check', check, true);
@@ -501,11 +509,11 @@
       const words = answer.map(id => tiles[id].t);
       if (toLatin) {
         const r = checkLa(step, words);
-        done(step, !!r, r ? `<h3>${praise()}</h3>${r === 'order' ? `<p>Your word order works too. The GIRM's order: <span class="la">${esc(step.s.la)}</span></p>` : `<p class="la">${esc(step.s.la)}</p>`}${sourceDetail(step.s)}`
-          : `<h3>Correct answer:</h3><p class="la">${esc(step.s.la)}</p>${sourceDetail(step.s)}`);
+        done(step, !!r, r ? `<h3>${praise()}</h3>${r === 'order' ? `<p>Your word order works too. Another way: <span class="la">${esc(step.s.la)}</span></p>` : `<p class="la">${esc(step.s.la)}</p>`}`
+          : `<h3>Correct answer:</h3><p class="la">${esc(step.s.la)}</p>`);
       } else {
         const ok = checkEn(step, words);
-        done(step, ok, ok ? `<h3>${praise()}</h3>${sourceDetail(step.s)}` : `<h3>Correct answer:</h3><p>${esc(step.s.en)}</p>${sourceDetail(step.s)}`);
+        done(step, ok, ok ? `<h3>${praise()}</h3>` : `<h3>Correct answer:</h3><p>${esc(step.s.en)}</p>`);
       }
     }
     return {
@@ -517,6 +525,9 @@
       },
     };
   }
+
+  // Exposed for automated tests.
+  window.LinguaMissalis = { expand, canonEn, accepted, checkEn, checkLa, findSentence: la => LESSONS.flatMap(l => l.sentences).find(x => x.la === la) };
 
   // ---------------------------------------------------------------- router
   function route() {

@@ -5,11 +5,12 @@ A mobile-first web app for learning Latin from the *Institutio Generalis Missali
 ## Principles
 
 - **Vocabulary and forms come only from the GIRM.** Every Latin word form in the course occurs in the 2002 Latin text. `tools/validate.mjs` enforces this.
-- **Real sentences first.** Each sentence is labelled in the app:
-  - **GIRM ¶N**: word for word from that paragraph.
-  - **From GIRM ¶N**: a real sentence with words removed. Nothing is reordered and no ending is changed. The validator checks this against the source sentence, and the app shows the full original with the kept words highlighted.
-  - **Practice sentence**: built from GIRM forms. Used only for a few contrast pairs (currently 4 of 108).
+- **Real sentences first.** Each sentence in `js/course.js` is recorded as one of three kinds. Learners don't see these labels:
+  - verbatim from a GIRM paragraph
+  - simplified: a real sentence with words removed. Nothing is reordered and no ending is changed; the validator checks this against the source sentence.
+  - built from GIRM forms, used only for a few contrast pairs (currently 4 of 108)
 - **By example.** New forms appear next to forms already learned, with the changing ending highlighted (*popul**us** respondet* / *sacerdos popul**um** salutat*). Tapping any Latin word shows its meaning.
+- **Any valid translation is accepted.** Each sentence lists its alternative English translations as patterns (`{a|b}` one of, `[x]` optional). Words from any accepted answer are never offered as distractor tiles, so a valid answer can't be marked wrong. In Latin, any valid word order is accepted (a preposition stays before its noun, a quoted formula stays together).
 - **Idiomatic English.** Answers use the terms of the 2011 English translation (Priest, Deacon, ambo, chair, Collect). Full GIRM sentences use the official 2011 wording.
 
 ## Exercises
