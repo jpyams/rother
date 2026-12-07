@@ -133,12 +133,26 @@
   window.addEventListener('scroll', hideGloss, { passive: true });
 
   // ---------------------------------------------------------------- exercise generation
-  function exampleFor(word, L) {
-    const n = normLa(word);
-    const s = L.sentences.find(s => laWords(s.la).some(w => normLa(w) === n));
-    if (s) return { la: s.la, en: s.en, s };
-    for (const p of L.pattern || []) for (const r of p.rows) { const la = r[0].replace(/[[\]]/g, ''); if (laWords(la).some(w => normLa(w) === n)) return { la, en: r[1] }; }
-    return null;
+  // Choose the sentences that introduce a lesson's new words: each time, the sentence with the
+  // fewest still-unknown words (ideally one), shortest first.
+  function introSteps(L) {
+    const have = knownAt(L.index - 1);
+    const cands = [...L.sentences, ...(L.pattern || []).flatMap((p, pi) => p.rows.map((r, ri) =>
+      ({ la: r[0].replace(/[[\]]/g, ''), en: r[1], alt: [], key: `${L.id}:p${pi}.${ri}`, lesson: L })))];
+    const out = [];
+    for (;;) {
+      let best = null;
+      for (const s of cands) {
+        const unk = [...new Set(laWords(s.la).map(normLa).filter(w => !have.has(w)))];
+        if (!unk.length) continue;
+        const score = unk.length * 100 + laWords(s.la).length;
+        if (!best || score < best.score) best = { s, unk, score };
+      }
+      if (!best) break;
+      best.unk.forEach(w => have.add(w));
+      out.push({ type: 'le', intro: true, s: best.s, newWords: best.unk, tiles: shuffle(enTilesOf(best.s.en)), graded: true });
+    }
+    return out;
   }
   const highlight = (la, word) => esc(la).replace(/\p{L}+/gu, w => normLa(w) === normLa(word) ? `<mark>${w}</mark>` : w);
 
@@ -201,10 +215,13 @@
 
   function buildLesson(L) {
     const idx = L.index, known = knownAt(idx), steps = [];
-    const words = L.new.slice();
-    for (let g = 0; g < words.length; g += 3) {
-      const grp = words.slice(g, g + 3);
-      grp.forEach(w => steps.push({ type: 'intro', word: w, ex: exampleFor(w, L) }));
+    // New words are met inside sentences: a word bank holding exactly the words of the
+    // translation, so the meaning is worked out from context (tap a word for a hint).
+    const intros = introSteps(L);
+    for (let g = 0; g < intros.length; g += 2) {
+      const chunk = intros.slice(g, g + 2);
+      steps.push(...chunk);
+      const grp = chunk.flatMap(x => x.newWords).map(n => LEXN.get(n).form);
       const target = pick(grp), tg = lex(target).en;
       const others = shuffle([...known].map(n => LEXN.get(n)).filter(e => e.en !== tg && normLa(e.form) !== normLa(target)));
       const preferred = others.filter(e => grp.some(w => normLa(w) === normLa(e.form)));
@@ -406,7 +423,7 @@
 
   // Each renderer fills stage + footer and calls done(step, ok, feedbackHtml | false).
   function render(step, stage, footer, done) {
-    const R = { intro: rIntro, pattern: rPattern, pick: rPick, match: rMatch, choose: rChoose, fill: rFill, le: rBank, el: rBank }[step.type];
+    const R = { pattern: rPattern, pick: rPick, match: rMatch, choose: rChoose, fill: rFill, le: rBank, el: rBank }[step.type];
     return R(step, stage, footer, done) || {};
   }
   function primary(footer, label, onClick, disabled = false) {
@@ -415,13 +432,6 @@
   }
   const praise = () => pick(['Excellent!', 'Correct!', 'Well done!', 'Bene!', 'Optime!', 'Right!']);
 
-  function rIntro(step, stage, footer, done) {
-    const e = lex(step.word);
-    stage.innerHTML = `<p class="kicker">New word</p><div class="card newword">
-      <p class="big" lang="la">${esc(e.form)}</p><p class="gloss">${esc(e.en)}</p>
-      ${step.ex ? `<div class="example"><p class="la" lang="la">${highlight(step.ex.la, step.word)}</p><p class="en">${esc(step.ex.en)}</p></div>` : ''}</div>`;
-    primary(footer, 'Continue', () => done(step, true, false)).focus({ preventScroll: true });
-  }
   function rPattern(step, stage, footer, done) {
     stage.innerHTML = `<p class="kicker">Notice</p><h2 class="prompt-title">Compare</h2><div class="card pattern"><div class="pattern-rows">${step.rows.map(r =>
       `<div><p class="la" lang="la">${esc(r[0]).replace(/\[([^\]]+)\]/g, '<mark>$1</mark>')}</p><p class="en">${esc(r[1])}</p></div>`).join('')}</div></div>`;
@@ -491,7 +501,8 @@
     const toLatin = step.type === 'el';
     const tiles = step.tiles.map((t, id) => ({ t, id }));
     const answer = [];
-    stage.innerHTML = `<p class="kicker">${toLatin ? 'Translate into Latin' : 'Translate'}</p>
+    stage.innerHTML = `<p class="kicker">${step.intro ? (step.newWords.length > 1 ? 'New words' : 'New word') : toLatin ? 'Translate into Latin' : 'Translate'}</p>
+      ${step.intro ? '<p class="hint">Tap any Latin word to see what it means.</p>' : ''}
       <div class="speech"><div>${toLatin ? `<p class="en-prompt">${esc(step.s.en)}</p>` : laSentence(step.s.la)}</div></div>
       <div class="answer" aria-label="Your answer"></div><div class="bank" aria-label="Word bank">${tiles.map(x => `<button type="button" class="tile ${toLatin ? 'la' : ''}" data-id="${x.id}">${esc(x.t)}</button>`).join('')}</div>`;
     const ansEl = stage.querySelector('.answer'), bank = stage.querySelector('.bank');

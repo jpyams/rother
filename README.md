@@ -15,7 +15,7 @@ A mobile-first web app for learning Latin from the *Institutio Generalis Missali
 
 ## Exercises
 
-New-word cards (each with a GIRM example), comparison cards, matching pairs, Latin→English and English→Latin word banks, choose-the-ending, and choose-the-meaning. Missed items come back at the end of the lesson and are favoured in **Practice**. Progress, XP and streak are stored on the device (localStorage).
+New words are met inside a sentence: a word bank holding only the words of the translation, so the meaning is worked out from context (tapping a word shows a hint). Then comes a check on the new word, followed by comparison cards, matching pairs, Latin→English and English→Latin word banks, choose-the-ending, and choose-the-meaning. Missed items come back at the end of the lesson and are favoured in **Practice**. Progress, XP and streak are stored on the device (localStorage).
 
 ## Running
 
