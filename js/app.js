@@ -91,14 +91,19 @@
   }
   const findSentence = key => { for (const l of LESSONS) for (const s of l.sentences) if (s.key === key) return s; return null; };
 
-  function sheet(html) {
+  function confirmSheet(title, text, okLabel, onOk) {
+    const bd = sheet(`<h3>${esc(title)}</h3><p>${esc(text)}</p><p><button class="btn block bad" type="button" data-ok>${esc(okLabel)}</button></p>`, 'Cancel');
+    bd.querySelector('[data-ok]').addEventListener('click', () => { bd.remove(); onOk(); });
+  }
+  function sheet(html, closeLabel = 'Close') {
     const bd = document.createElement('div'); bd.className = 'sheet-backdrop';
-    bd.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}<p><button class="btn block ghost" data-close type="button">Close</button></p></div>`;
+    bd.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}<p><button class="btn block ghost" data-close type="button">${closeLabel}</button></p></div>`;
     const close = () => { bd.remove(); document.removeEventListener('keydown', onKey, true); };
     const onKey = e => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(); } };
     bd.addEventListener('click', e => { if (e.target === bd || e.target.closest('[data-close]')) close(); });
     document.addEventListener('keydown', onKey, true);
     document.body.appendChild(bd); bd.querySelector('[data-close]').focus();
+    return bd;
   }
 
   // Latin sentence with tappable words showing their meaning.
@@ -252,9 +257,9 @@
       <span class="chip" title="Day streak">${I.flame}${streakNow()}</span><span class="chip" title="Experience">${I.star}${P.xp}</span></header>
       <main class="main">${inner}</main>
       <div class="tabbar"><nav>
-        <button type="button" data-go="#/" ${tab === 'learn' ? 'aria-current="page"' : ''}>${I.learn}Learn</button>
-        <button type="button" data-go="#/words" ${tab === 'words' ? 'aria-current="page"' : ''}>${I.words}Words</button>
-        <button type="button" data-go="#/about" ${tab === 'about' ? 'aria-current="page"' : ''}>${I.about}About</button>
+        <button type="button" data-go="#learn" ${tab === 'learn' ? 'aria-current="page"' : ''}>${I.learn}Learn</button>
+        <button type="button" data-go="#words" ${tab === 'words' ? 'aria-current="page"' : ''}>${I.words}Words</button>
+        <button type="button" data-go="#about" ${tab === 'about' ? 'aria-current="page"' : ''}>${I.about}About</button>
       </nav></div>`;
   }
   app.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) location.hash = g.dataset.go; });
@@ -265,12 +270,12 @@
       <div class="unit-head"><h2>${esc(u.title)}</h2><span>${esc(u.blurb)}</span></div>
       <div class="lessons">${u.lessons.map(l => {
         const done = isDone(l), open = unlocked(l), next = l === nextL;
-        return `<button type="button" class="lesson-btn ${done ? 'done' : ''} ${next ? 'next' : ''}" ${open ? `data-go="#/lesson/${l.id}"` : 'disabled'}>
+        return `<button type="button" class="lesson-btn ${done ? 'done' : ''} ${next ? 'next' : ''}" ${open ? `data-go="#lesson-${l.id}"` : 'disabled'}>
           <span class="dot">${done ? '✓' : l.pos + 1}</span>
           <span class="t"><b lang="la">${esc(l.title)}</b><small>${l.new.length} words · ${l.sentences.length} sentences${l.sentences.some(s => s.real) ? ' · full GIRM text' : ''}</small></span>
           ${next ? '<span class="go">Start</span>' : ''}</button>`;
       }).join('')}</div></section>`).join('');
-    const practice = lastDoneIndex() >= 0 ? `<div class="practice-card"><p><strong>Practice</strong>Review sentences you've learned, weakest first.</p><button type="button" class="btn small" data-go="#/practice">Practice</button></div>` : '';
+    const practice = lastDoneIndex() >= 0 ? `<div class="practice-card"><p><strong>Practice</strong>Review sentences you've learned, weakest first.</p><button type="button" class="btn small" data-go="#practice">Practice</button></div>` : '';
     setView(shell('learn', practice + units), () => {
       const nb = app.querySelector('.lesson-btn.next');
       if (nb && lastDoneIndex() >= 0) nb.scrollIntoView({ block: 'center' });
@@ -317,13 +322,13 @@
       <p>Progress is saved on this device only. ${LESSONS.filter(isDone).length} of ${LESSONS.length} lessons complete.</p>
       <p><button type="button" class="btn ghost small" id="reset">Reset progress</button></p>
     </div>`), () => {
-      app.querySelector('#reset').addEventListener('click', () => { if (confirm('Erase all progress on this device?')) { localStorage.removeItem(KEY); P = load(); homeView(); location.hash = '#/'; } });
+      app.querySelector('#reset').addEventListener('click', () => confirmSheet('Reset progress?', 'This erases all lessons, XP and streak on this device.', 'Reset', () => { try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ } P = load(); location.hash = '#learn'; homeView(); }));
     });
   }
 
   // ---------------------------------------------------------------- lesson player
   function playerView(steps, meta) {
-    if (!steps.length) { location.hash = '#/'; return; }
+    if (!steps.length) { location.hash = '#learn'; return; }
     const queue = steps.slice();
     let i = 0, firstTry = 0, gradedSeen = 0, mistakes = 0;
     const t0 = Date.now();
@@ -334,7 +339,7 @@
       <div class="bar" role="progressbar" aria-label="Lesson progress"><i></i></div></div>
       <section class="stage" id="stage"></section><footer class="footer" id="footer"></footer></div>`, () => {
       const stage = app.querySelector('#stage'), footer = app.querySelector('#footer'), bar = app.querySelector('.bar i');
-      app.querySelector('#quit').addEventListener('click', () => { if (i === 0 || confirm('Quit this lesson? Your progress in it will be lost.')) location.hash = '#/'; });
+      app.querySelector('#quit').addEventListener('click', () => { if (i === 0) location.hash = '#learn'; else confirmSheet('Quit this lesson?', 'Your progress in this lesson will be lost.', 'Quit', () => { location.hash = '#learn'; }); });
       let current = null;
       const onKey = e => {
         if (document.querySelector('.sheet-backdrop')) return;
@@ -382,7 +387,7 @@
           ${meta.lesson && meta.lesson.unit !== undefined ? `<p class="src">${esc(UNITS[meta.lesson.unit].title)} · <span lang="la">${esc(meta.lesson.title)}</span></p>` : ''}</div>`;
         footer.className = 'footer';
         footer.innerHTML = `<button class="btn block" type="button" id="cont">${nextL ? 'Continue' : 'Done'}</button>`;
-        footer.querySelector('#cont').addEventListener('click', () => { location.hash = '#/'; });
+        footer.querySelector('#cont').addEventListener('click', () => { location.hash = '#learn'; });
         footer.querySelector('#cont').focus({ preventScroll: true });
         current = null;
       }
@@ -515,15 +520,15 @@
 
   // ---------------------------------------------------------------- router
   function route() {
-    const h = location.hash || '#/';
+    const h = location.hash;
     let m;
-    if ((m = h.match(/^#\/lesson\/(\w+)$/))) {
+    if ((m = h.match(/^#lesson-(\w+)$/))) {
       const L = LESSONS.find(l => l.id === m[1]);
-      if (!L || !unlocked(L)) { location.hash = '#/'; return; }
+      if (!L || !unlocked(L)) { location.hash = '#learn'; return; }
       playerView(buildLesson(L), { lesson: L });
-    } else if (h === '#/practice') playerView(buildPractice(), {});
-    else if (h === '#/words') wordsView();
-    else if (h === '#/about') aboutView();
+    } else if (h === '#practice') playerView(buildPractice(), {});
+    else if (h === '#words') wordsView();
+    else if (h === '#about') aboutView();
     else homeView();
   }
   window.addEventListener('hashchange', route);

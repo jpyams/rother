@@ -22,13 +22,21 @@
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme=light]) {
     --bg: #1c1814; --surface: #26211b; --surface-2: #302a22; --ink: #f1e9dc; --ink-2: #b6a894;
     --line: #3d352b; --accent: #d26a5c; --accent-ink: #1c1814; --gold: #d9b15c;
     --ok: #7cc68a; --ok-bg: #20331f; --bad: #f08a80; --bad-bg: #3a201d; --mark: #5a4720;
     --shadow: 0 1px 2px rgba(0, 0, 0, .3);
   }
 }
+:root[data-theme=dark] {
+    --bg: #1c1814; --surface: #26211b; --surface-2: #302a22; --ink: #f1e9dc; --ink-2: #b6a894;
+    --line: #3d352b; --accent: #d26a5c; --accent-ink: #1c1814; --gold: #d9b15c;
+    --ok: #7cc68a; --ok-bg: #20331f; --bad: #f08a80; --bad-bg: #3a201d; --mark: #5a4720;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3);
+  }
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body { background: var(--bg); color: var(--ink); font: 16px/1.45 var(--ui); -webkit-tap-highlight-color: transparent; }

@@ -18,7 +18,9 @@ New-word cards (each with a GIRM example), comparison cards, matching pairs, Lat
 
 ## Running
 
-It is a static site with no build step or dependencies. Open `index.html` directly, or serve the folder (for example with GitHub Pages) to get offline support and the "install app" option.
+It is a static site with no build step or dependencies. Open `index.html` directly, or deploy the folder to get offline support and the "install app" option.
+
+**Netlify:** connect the repository (or drag the folder onto Netlify Drop). `netlify.toml` sets the publish directory to the repository root, with no build command. When you change any app file, bump `CACHE` in `sw.js` so installed copies pick up the update.
 
 ## Editing the course
 
