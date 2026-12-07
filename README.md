@@ -15,7 +15,7 @@ A mobile-first web app for learning Latin from the *Institutio Generalis Missali
 
 ## Exercises
 
-New words are met inside a sentence: a word bank holding only the words of the translation, so the meaning is worked out from context (tapping a word shows a hint). Then comes a check on the new word, followed by comparison cards, matching pairs, Latin→English and English→Latin word banks, choose-the-ending, and choose-the-meaning. Missed items come back at the end of the lesson and are favoured in **Practice**. Progress, XP and streak are stored on the device (localStorage).
+New words are met inside a sentence: a word bank holding only the words of the translation, so the meaning is worked out from context (tapping a word shows a hint). Then comes a check on the new word. New endings are practised as contrasts: you complete a sentence with the right form while a sentence using the other form is shown for reference, then build the new sentence from its own words plus only the contrasting form. After that come matching pairs, Latin→English and English→Latin word banks, choose-the-ending, and choose-the-meaning. Missed items come back at the end of the lesson and are favoured in **Practice**. All lessons are open; the suggested next one is marked. Progress, XP and streak are stored on the device (localStorage).
 
 ## Running
 

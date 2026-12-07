@@ -1,5 +1,5 @@
 // Offline support: cache the app shell; serve from cache, refresh in the background.
-const CACHE = 'lingua-missalis-v4';
+const CACHE = 'lingua-missalis-v5';
 const ASSETS = ['./', 'index.html', 'css/app.css', 'js/course.js', 'js/freq.js', 'js/app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

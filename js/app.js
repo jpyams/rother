@@ -84,7 +84,8 @@
   }
   const streakNow = () => { const y = new Date(); y.setDate(y.getDate() - 1); return (P.streak.last === today() || P.streak.last === y.toLocaleDateString('en-CA')) ? P.streak.n : 0; };
   const isDone = l => !!P.done[l.id];
-  const unlocked = l => l.index === 0 || isDone(l) || isDone(LESSONS[l.index - 1]);
+  // All lessons are open; the course order is a suggestion (the next lesson is marked "Start").
+  const unlocked = () => true;
   const lastDoneIndex = () => LESSONS.reduce((m, l) => isDone(l) ? Math.max(m, l.index) : m, -1);
 
   // ---------------------------------------------------------------- icons
@@ -133,6 +134,32 @@
   window.addEventListener('scroll', hideGloss, { passive: true });
 
   // ---------------------------------------------------------------- exercise generation
+  // Contrast exercises from a lesson's `pattern` rows (endings in [brackets]):
+  //  1. complete a sentence with the right form, a sentence using the other form shown for reference;
+  //  2. build the new sentence from its own words plus only the contrasting form.
+  function patternSteps(L, p, pi) {
+    const rows = p.rows.map((r, ri) => {
+      const raw = r[0].match(/[\p{L}[\]]+/gu) || [];
+      return { s: { la: r[0].replace(/[[\]]/g, ''), en: r[1], alt: [], key: `${L.id}:p${pi}.${ri}`, lesson: L },
+        marked: raw.map((t, i) => t.includes('[') ? i : -1).filter(i => i >= 0), toks: raw.map(t => t.replace(/[[\]]/g, '')) };
+    });
+    const cap = w => w[0].toUpperCase() + w.slice(1);
+    const steps = [];
+    rows.slice(1).forEach(row => {
+      const bi = row.marked[0]; if (bi === undefined) return;
+      const ans = row.toks[bi];
+      const forms = uniqBy([ans, ...rows.filter(r => r !== row && r.marked.length).map(r => r.toks[r.marked[0]])], normLa);
+      const shown = forms.map(f => normLa(f) === normLa(ans) ? ans : (/^\p{Lu}/u.test(ans) || /^\p{Lu}/u.test((lex(f) || { form: f }).form)) ? cap(f) : f.toLowerCase());
+      const opts = shuffle(shown);
+      steps.push({ type: 'fill', s: row.s, ref: rows[0].s, blank: bi, options: opts, answer: opts.indexOf(ans), graded: true });
+    });
+    const last = rows[rows.length - 1];
+    const contrast = uniqBy(rows.filter(r => r !== last).flatMap(r => r.marked.map(i => laTileText(r.toks[i]))), normLa)
+      .filter(f => !last.toks.some(t => normLa(t) === normLa(f)));
+    steps.push({ type: 'el', s: last.s, tiles: shuffle([...last.toks.map(laTileText), ...contrast]), graded: true });
+    return steps;
+  }
+
   // Choose the sentences that introduce a lesson's new words: each time, the sentence with the
   // fewest still-unknown words (ideally one), shortest first.
   function introSteps(L) {
@@ -228,7 +255,7 @@
       const opts = shuffle([target, ...uniqBy([...preferred, ...others], e => e.en).slice(0, 2).map(e => e.form)]);
       steps.push({ type: 'pick', word: target, options: opts, answer: opts.indexOf(target), graded: true });
     }
-    (L.pattern || []).forEach(p => steps.push({ type: 'pattern', rows: p.rows }));
+    (L.pattern || []).forEach((p, pi) => steps.push(...patternSteps(L, p, pi)));
     const pairs = uniqBy(L.new.map(w => lex(w)), e => e.en).slice(0, 5);
     if (pairs.length < 4) pairs.push(...uniqBy(shuffle([...knownAt(idx - 1)].map(n => LEXN.get(n))).filter(e => !pairs.some(p => p.en === e.en)), e => e.en).slice(0, 4 - pairs.length));
     if (pairs.length >= 3) steps.push({ type: 'match', pairs, graded: true });
@@ -337,7 +364,7 @@
     setView(shell('about', `<div class="prose">
       <h1 class="prompt-title">About</h1>
       <p>Lingua Missalis teaches Latin using only the vocabulary and grammatical forms of the <i>Institutio Generalis Missalis Romani</i> (2002), the General Instruction of the Roman Missal. Every Latin word form in the course occurs in that document.</p>
-      <p>Lessons take about three minutes. They teach by example rather than by rules: new forms appear side by side with forms you already know, with the changing endings highlighted. Tap any Latin word in an exercise to see what it means.</p>
+      <p>Lessons take about three minutes. They teach by example rather than by rules: you meet each new form next to one you already know and choose between them, working out the difference yourself. Tap any Latin word in an exercise to see what it means.</p>
       <h2>Where the sentences come from</h2>
       <p>Almost every sentence is taken from the GIRM, either word for word or with some words left out. A few short sentences were put together from GIRM words to show a contrast.</p>
       <p>Any valid translation is accepted, not only the one shown. English answers use the terms of the 2011 English translation (Priest, Deacon, ambo, chair, Collect).</p>
@@ -423,7 +450,7 @@
 
   // Each renderer fills stage + footer and calls done(step, ok, feedbackHtml | false).
   function render(step, stage, footer, done) {
-    const R = { pattern: rPattern, pick: rPick, match: rMatch, choose: rChoose, fill: rFill, le: rBank, el: rBank }[step.type];
+    const R = { pick: rPick, match: rMatch, choose: rChoose, fill: rFill, le: rBank, el: rBank }[step.type];
     return R(step, stage, footer, done) || {};
   }
   function primary(footer, label, onClick, disabled = false) {
@@ -432,11 +459,6 @@
   }
   const praise = () => pick(['Excellent!', 'Correct!', 'Well done!', 'Bene!', 'Optime!', 'Right!']);
 
-  function rPattern(step, stage, footer, done) {
-    stage.innerHTML = `<p class="kicker">Notice</p><h2 class="prompt-title">Compare</h2><div class="card pattern"><div class="pattern-rows">${step.rows.map(r =>
-      `<div><p class="la" lang="la">${esc(r[0]).replace(/\[([^\]]+)\]/g, '<mark>$1</mark>')}</p><p class="en">${esc(r[1])}</p></div>`).join('')}</div></div>`;
-    primary(footer, 'Continue', () => done(step, true, false)).focus({ preventScroll: true });
-  }
 
   function choiceList(options, cls, render = esc) {
     return `<div class="choices" role="group">${options.map((o, k) => `<button type="button" class="choice ${cls}" aria-pressed="false" data-k="${k}"><span class="k">${k + 1}</span><span>${render(o)}</span></button>`).join('')}</div>`;
@@ -471,6 +493,7 @@
     const toks = laWords(step.s.la); let k = -1;
     const shown = esc(step.s.la).replace(/\p{L}+/gu, w => (++k === step.blank) ? '<span class="blank">?</span>' : w);
     stage.innerHTML = `<p class="kicker">Complete</p><h2 class="prompt-title">Choose the missing word</h2>
+      ${step.ref ? `<div class="ref"><p class="la" lang="la">${esc(step.ref.la)}</p><p class="src">${esc(step.ref.en)}</p></div>` : ''}
       <div><p class="sentence la" lang="la">${shown}</p><p class="src">${esc(step.s.en)}</p></div>${choiceList(step.options, 'la')}`;
     return wireChoices(stage, footer, sel => {
       lock(stage); const ok = sel === step.answer;
