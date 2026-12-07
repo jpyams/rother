@@ -70,6 +70,17 @@ for (const u of UNITS) for (const L of u.lessons) {
     } else checkCite(`${L.id}`, s.la, s.p, !!s.real);
   }
 }
+// 3. every new word is used in its own lesson, and no sentence is taught twice
+const seenLa = new Map();
+for (const u of UNITS) for (const L of u.lessons) {
+  const ids = new Set([...(L.sentences || []).map(s => s.la), ...(L.pattern || []).flatMap(p => p.rows.map(r => r[0].replace(/[\[\]]/g, '')))]
+    .flatMap(raw => tokens(raw).map(t => t.id)));
+  for (const w of L.new || []) if (!ids.has(keyId(w))) errors.push(`${L.id}: new word "${w}" is not used in the lesson`);
+  for (const s of L.sentences || []) {
+    const k = words(clean(s.la)).map(normLatin).join(' ');
+    if (seenLa.has(k)) errors.push(`${L.id}: "${clean(s.la)}" repeats a sentence from ${seenLa.get(k)}`); else seenLa.set(k, L.id);
+  }
+}
 for (const w of warns) console.log('warn  ' + w);
 for (const e of errors) console.log('ERROR ' + e);
 console.log(`\n${lessonCount} lessons, ${sentCount} sentences, ${Object.keys(LEX).length} word forms; ${errors.length} errors, ${warns.length} warnings${laText ? '' : ' (citations not checked: run tools/build-corpus.mjs)'}`);

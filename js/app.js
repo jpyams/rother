@@ -324,7 +324,7 @@
     const colon = ex.s.la.indexOf(':');
     if (colon >= 0) {
       const quote = laWords(ex.s.la.slice(colon)).map(normLa).join(' ');
-      if (!(' ' + got.join(' ') + ' ').includes(' ' + quote + ' ')) return false;
+      if (quote && !(' ' + got.join(' ') + ' ').includes(' ' + quote + ' ')) return false;
     }
     return 'order';
   }
