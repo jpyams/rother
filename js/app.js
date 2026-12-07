@@ -17,15 +17,30 @@
   const uniqBy = (a, f) => { const s = new Set(); return a.filter(x => { const k = f(x); if (s.has(k)) return false; s.add(k); return true; }); };
 
   // ---------------------------------------------------------------- course index
-  const LEXN = new Map(Object.entries(LEX).map(([form, e]) => [normLa(form), { ...e, form }]));
+  // A word is identified by its form plus, for a spelling that is two different words
+  // (cum "with" / cum "when"), a meaning tag: LEX key 'cum#when', marked in sentences as Cum#when.
+  const idOf = (form, sense) => normLa(form) + (sense ? '#' + sense : '');
+  const keyId = k => { const [f, sense] = k.split('#'); return idOf(f, sense); };
+  const LEXN = new Map(Object.entries(LEX).map(([k, e]) => [keyId(k), { ...e, key: k, form: k.split('#')[0], id: keyId(k) }]));
+  const SENSES = new Map(); // normalized spelling -> ids of the words spelt that way
+  for (const e of LEXN.values()) { const n = normLa(e.form); SENSES.set(n, [...(SENSES.get(n) || []), e.id]); }
+  function parseLa(raw) {
+    const ids = [...raw.matchAll(/(\p{L}+)(?:#(\p{L}+))?/gu)].map(m => idOf(m[1], m[2]));
+    return { la: raw.replace(/#\p{L}+/gu, ''), ids };
+  }
   const VERB = new Set(VERBS);
   const LESSONS = [];
   UNITS.forEach((u, ui) => u.lessons.forEach((l, li) => { l.unit = ui; l.pos = li; l.index = LESSONS.length; LESSONS.push(l); }));
-  LESSONS.forEach(l => l.sentences.forEach((s, i) => { s.key = `${l.id}:${i}`; s.lesson = l; }));
+  LESSONS.forEach(l => {
+    l.sentences.forEach((s, i) => { Object.assign(s, parseLa(s.la)); s.key = `${l.id}:${i}`; s.lesson = l; });
+    (l.pattern || []).forEach(p => p.rows.forEach(r => { r.ids = parseLa(r[0].replace(/[[\]]/g, '')).ids; r[0] = r[0].replace(/#\p{L}+/gu, ''); }));
+  });
   const INTRO = new Map();
-  LESSONS.forEach(l => l.new.forEach(w => INTRO.set(normLa(w), l.index)));
+  LESSONS.forEach(l => l.new.forEach(w => INTRO.set(keyId(w), l.index)));
   const knownAt = idx => new Set([...INTRO].filter(([, i]) => i <= idx).map(([w]) => w));
-  const lex = w => LEXN.get(normLa(w));
+  // By spelling alone (tiles, capitalization): the first word with that spelling.
+  const lex = w => LEXN.get(normLa(w)) || LEXN.get((SENSES.get(normLa(w)) || [])[0]);
+  const rowSentence = (L, r, pi, ri) => ({ la: r[0].replace(/[[\]]/g, ''), ids: r.ids, en: r[1], alt: [], key: `${L.id}:p${pi}.${ri}`, lesson: L });
 
   // English words that keep their capital letter (Priest, Lord, Mass …): capitalized somewhere mid-clause.
   const PROPER = new Set();
@@ -122,8 +137,9 @@
   }
 
   // Latin sentence with tappable words showing their meaning.
-  function laSentence(text, cls = 'sentence') {
-    return `<p class="${cls} la" lang="la">${esc(text).replace(/\p{L}+/gu, w => lex(w) ? `<button type="button" class="w" data-gloss="${esc(lex(w).en)}">${w}</button>` : w)}</p>`;
+  function laSentence(s, cls = 'sentence') {
+    let k = 0;
+    return `<p class="${cls} la" lang="la">${esc(s.la).replace(/\p{L}+/gu, w => { const e = LEXN.get(s.ids[k++]); return e ? `<button type="button" class="w" data-gloss="${esc(e.en)}">${w}</button>` : w; })}</p>`;
   }
   let popEl = null;
   function showGloss(btn) {
@@ -149,19 +165,17 @@
   function patternSteps(L, p, pi) {
     const rows = p.rows.map((r, ri) => {
       const raw = r[0].match(/[\p{L}[\]]+/gu) || [];
-      return { s: { la: r[0].replace(/[[\]]/g, ''), en: r[1], alt: [], key: `${L.id}:p${pi}.${ri}`, lesson: L },
+      return { s: rowSentence(L, r, pi, ri),
         marked: raw.map((t, i) => t.includes('[') ? i : -1).filter(i => i >= 0), toks: raw.map(t => t.replace(/[[\]]/g, '')) };
     });
-    const cap = w => w[0].toUpperCase() + w.slice(1);
     const steps = [];
-    rows.slice(1).forEach(row => {
-      const bi = row.marked[0]; if (bi === undefined) return;
-      const ans = row.toks[bi];
-      const forms = uniqBy([ans, ...rows.filter(r => r !== row && r.marked.length).map(r => r.toks[r.marked[0]])], normLa);
-      const shown = forms.map(f => normLa(f) === normLa(ans) ? ans : (/^\p{Lu}/u.test(ans) || /^\p{Lu}/u.test((lex(f) || { form: f }).form)) ? cap(f) : f.toLowerCase());
-      const opts = shuffle(shown);
-      steps.push({ type: 'fill', s: row.s, ref: rows[0].s, blank: bi, options: opts, answer: opts.indexOf(ans), graded: true });
-    });
+    // 1. Every sentence has a gap where its form goes; the bank holds exactly those forms.
+    const gapped = rows.filter(r => r.marked.length);
+    if (gapped.length >= 2) {
+      steps.push({ type: 'pair', s: gapped[gapped.length - 1].s, rows: gapped.map(r => ({ s: r.s, blanks: r.marked })),
+        tiles: shuffle(gapped.flatMap(r => r.marked.map(i => laTileText(r.toks[i])))), graded: true });
+    }
+    // 2. Build the last sentence from its own words plus only the contrasting form.
     const last = rows[rows.length - 1];
     const contrast = uniqBy(rows.filter(r => r !== last).flatMap(r => r.marked.map(i => laTileText(r.toks[i]))), normLa)
       .filter(f => !last.toks.some(t => normLa(t) === normLa(f)));
@@ -173,15 +187,14 @@
   // fewest still-unknown words (ideally one), shortest first.
   function introSteps(L) {
     const have = knownAt(L.index - 1);
-    const cands = [...L.sentences, ...(L.pattern || []).flatMap((p, pi) => p.rows.map((r, ri) =>
-      ({ la: r[0].replace(/[[\]]/g, ''), en: r[1], alt: [], key: `${L.id}:p${pi}.${ri}`, lesson: L })))];
+    const cands = [...L.sentences, ...(L.pattern || []).flatMap((p, pi) => p.rows.map((r, ri) => rowSentence(L, r, pi, ri)))];
     const out = [];
     for (;;) {
       let best = null;
       for (const s of cands) {
-        const unk = [...new Set(laWords(s.la).map(normLa).filter(w => !have.has(w)))];
+        const unk = [...new Set(s.ids.filter(w => !have.has(w)))];
         if (!unk.length) continue;
-        const score = unk.length * 100 + laWords(s.la).length;
+        const score = unk.length * 100 + s.ids.length;
         if (!best || score < best.score) best = { s, unk, score };
       }
       if (!best) break;
@@ -190,13 +203,14 @@
     }
     return out;
   }
-  const highlight = (la, word) => esc(la).replace(/\p{L}+/gu, w => normLa(w) === normLa(word) ? `<mark>${w}</mark>` : w);
+  const highlight = (s, id) => { let k = 0; return esc(s.la).replace(/\p{L}+/gu, w => s.ids[k++] === id ? `<mark>${w}</mark>` : w); };
 
-  function siblings(word, known) {
-    const e = lex(word); if (!e) return [];
-    return uniqBy([...LEXN.values()].filter(x => x.lemma === e.lemma && known.has(normLa(x.form)) && normLa(x.form) !== normLa(word)), x => normLa(x.form));
+  // Other known forms of the same word (same lemma), spelt differently.
+  function siblings(id, known) {
+    const e = LEXN.get(id); if (!e) return [];
+    return uniqBy([...LEXN.values()].filter(x => x.lemma === e.lemma && known.has(x.id) && normLa(x.form) !== normLa(e.form)), x => normLa(x.form));
   }
-  const isClause = s => laWords(s.la).some(w => { const e = lex(w); return e && VERB.has(e.lemma); });
+  const isClause = s => s.ids.some(id => { const e = LEXN.get(id); return e && VERB.has(e.lemma); });
   const sentencesUpTo = idx => LESSONS.filter(l => l.index <= idx).flatMap(l => l.sentences);
 
   function makeExercise(s, type, idx) {
@@ -205,7 +219,7 @@
     if (type === 'fill') {
       if (!isClause(s) || s.fixed) type = 'le';
       else {
-        const cands = toks.map((w, i) => ({ w, i, sib: siblings(w, known) })).filter(c => c.sib.length);
+        const cands = toks.map((w, i) => ({ w, i, sib: siblings(s.ids[i], known) })).filter(c => c.sib.length);
         if (!cands.length) type = 'le';
         else {
           const c = pick(cands);
@@ -230,9 +244,9 @@
     if (type === 'el') {
       const ans = toks.map(laTileText);
       const used = new Set(ans.map(normLa));
-      const sib = uniqBy(toks.flatMap(w => siblings(w, known)).map(x => x.form).filter(f => !used.has(normLa(f))), normLa);
-      const lessonWords = s.lesson.new.filter(f => !used.has(normLa(f)) && known.has(normLa(f)));
-      const others = [...known].filter(n => !used.has(n)).map(n => LEXN.get(n).form);
+      const sib = uniqBy(s.ids.flatMap(id => siblings(id, known)).map(x => x.form).filter(f => !used.has(normLa(f))), normLa);
+      const lessonWords = s.lesson.new.map(k => LEXN.get(keyId(k))).filter(e => known.has(e.id) && !used.has(normLa(e.form))).map(e => e.form);
+      const others = [...known].map(n => LEXN.get(n).form).filter(f => !used.has(normLa(f)));
       const nd = ans.length <= 3 ? 3 : 4;
       const distract = uniqBy([...shuffle(sib), ...shuffle(lessonWords), ...shuffle(others)], normLa).slice(0, nd);
       return { type: 'el', s, tiles: shuffle([...ans, ...distract]), graded: true };
@@ -257,16 +271,18 @@
     for (let g = 0; g < intros.length; g += 2) {
       const chunk = intros.slice(g, g + 2);
       steps.push(...chunk);
-      const grp = chunk.flatMap(x => x.newWords).map(n => LEXN.get(n).form);
-      const target = pick(grp), tg = lex(target).en;
-      const others = shuffle([...known].map(n => LEXN.get(n)).filter(e => e.en !== tg && normLa(e.form) !== normLa(target)));
-      const preferred = others.filter(e => grp.some(w => normLa(w) === normLa(e.form)));
-      const opts = shuffle([target, ...uniqBy([...preferred, ...others], e => e.en).slice(0, 2).map(e => e.form)]);
+      const grp = chunk.flatMap(x => x.newWords);
+      const target = pick(grp), t = LEXN.get(target);
+      // options never repeat a spelling, so the two words spelt "cum" are not both offered
+      const others = shuffle([...known].map(n => LEXN.get(n)).filter(e => e.en !== t.en && normLa(e.form) !== normLa(t.form)));
+      const preferred = others.filter(e => grp.includes(e.id));
+      const opts = shuffle([target, ...uniqBy(uniqBy([...preferred, ...others], e => e.en), e => normLa(e.form)).slice(0, 2).map(e => e.id)]);
       steps.push({ type: 'pick', word: target, options: opts, answer: opts.indexOf(target), graded: true });
     }
     (L.pattern || []).forEach((p, pi) => steps.push(...patternSteps(L, p, pi)));
-    const pairs = uniqBy(L.new.map(w => lex(w)), e => e.en).slice(0, 5);
-    if (pairs.length < 4) pairs.push(...uniqBy(shuffle([...knownAt(idx - 1)].map(n => LEXN.get(n))).filter(e => !pairs.some(p => p.en === e.en)), e => e.en).slice(0, 4 - pairs.length));
+    const distinct = a => uniqBy(uniqBy(a, e => e.en), e => normLa(e.form));
+    const pairs = distinct(L.new.map(k => LEXN.get(keyId(k)))).slice(0, 5);
+    if (pairs.length < 4) pairs.push(...distinct(shuffle([...knownAt(idx - 1)].map(n => LEXN.get(n))).filter(e => !pairs.some(p => p.en === e.en || normLa(p.form) === normLa(e.form)))).slice(0, 4 - pairs.length));
     if (pairs.length >= 3) steps.push({ type: 'match', pairs, graded: true });
     const order = ['le', 'choose', 'le', 'el', 'fill', 'le', 'el', 'fill'];
     L.sentences.forEach((s, i) => steps.push(makeExercise(s, s.real && i === 0 ? 'le' : order[i % order.length], idx)));
@@ -352,8 +368,8 @@
     const idx = lastDoneIndex();
     const words = [...INTRO].filter(([, i]) => i <= idx).map(([n]) => LEXN.get(n));
     const list = words.length ? `<input class="search" type="search" placeholder="Search words" aria-label="Search words">
-      <ul class="wordlist">${words.map(e => `<li data-w="${esc(normLa(e.form))} ${esc(e.en.toLowerCase())}"><button type="button" aria-expanded="false" data-word="${esc(e.form)}">
-        <span class="la">${esc(e.form)}</span><span class="g">${esc(e.en)}</span><span class="n">${FREQ[e.form] ? `×${FREQ[e.form]} in GIRM` : ''}</span></button></li>`).join('')}</ul>`
+      <ul class="wordlist">${words.map(e => `<li data-w="${esc(normLa(e.form))} ${esc(e.en.toLowerCase())}"><button type="button" aria-expanded="false" data-word="${esc(e.id)}">
+        <span class="la">${esc(e.form)}</span><span class="g">${esc(e.en)}</span><span class="n">${FREQ[e.key] && SENSES.get(normLa(e.form)).length === 1 ? `×${FREQ[e.key]} in GIRM` : ''}</span></button></li>`).join('')}</ul>`
       : '<p class="empty">Words you learn will appear here, with how often each one occurs in the GIRM.</p>';
     setView(shell('words', `<h1 class="prompt-title" style="margin-bottom:.75rem">Your words <span class="chip">${words.length}</span></h1>${list}`), () => {
       const q = app.querySelector('.search');
@@ -361,10 +377,10 @@
       app.querySelectorAll('[data-word]').forEach(b => b.addEventListener('click', () => {
         const li = b.parentElement, open = li.querySelector('.uses');
         if (open) { open.remove(); b.setAttribute('aria-expanded', 'false'); return; }
-        const n = normLa(b.dataset.word);
-        const uses = sentencesUpTo(idx).filter(s => laWords(s.la).some(w => normLa(w) === n)).slice(0, 4);
+        const id = b.dataset.word;
+        const uses = sentencesUpTo(idx).filter(s => s.ids.includes(id)).slice(0, 4);
         const d = document.createElement('div'); d.className = 'uses';
-        d.innerHTML = uses.map(s => `<p><span class="la">${highlight(s.la, b.dataset.word)}</span> — ${esc(s.en)}</p>`).join('') || '<p>—</p>';
+        d.innerHTML = uses.map(s => `<p><span class="la">${highlight(s, id)}</span> — ${esc(s.en)}</p>`).join('') || '<p>—</p>';
         li.appendChild(d); b.setAttribute('aria-expanded', 'true');
       }));
     });
@@ -381,7 +397,7 @@
       <h2>Pronunciation</h2>
       <p>The app does not read Latin aloud yet: no device voice pronounces ecclesiastical Latin correctly. Recorded audio may be added later.</p>
       <h2>Keyboard</h2>
-      <p>Everything works without a mouse. Number keys choose an answer; in matching, numbers pick a Latin word and letters its meaning. In word banks, type a word and press Space to place it, and Backspace to take it back. Enter checks and continues; Escape leaves the lesson. Tab moves between buttons.</p>
+      <p>Everything works without a mouse. Number keys choose an answer; in matching, numbers pick a Latin word and letters its meaning. In word banks each word has a letter: press it to place the word, and Backspace to take back the last one. Enter checks and continues; Escape leaves the lesson. Tab moves between buttons.</p>
       <h2>Starting point</h2>
       <p>If you already know some Latin, the <button type="button" class="linkish" data-go="#placement">placement test</button> suggests a lesson to start at.</p>
       <h2>Your progress</h2>
@@ -477,6 +493,11 @@
     };
   }
 
+  // Keyboard keys for word-bank tiles: a–z, then 1–9 and 0, then Shift+A–Z for very long sentences.
+  const TILE_KEYS = 'abcdefghijklmnopqrstuvwxyz1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const tileKey = k => TILE_KEYS[k] || '';
+  const tileByKey = key => key.length === 1 ? TILE_KEYS.indexOf(key) : -1;
+
   // ---------------------------------------------------------------- placement test
   // Adaptive: a binary search over the lessons. Each probe asks about the sentence that uses
   // the most of a lesson's new words; two right answers mean the lesson is known.
@@ -486,9 +507,9 @@
     const maxProbes = Math.ceil(Math.log2(N + 1));
     let probes = 0;
     function question(li) {
-      const L = LESSONS[li], news = new Set(L.new.map(normLa));
+      const L = LESSONS[li], news = new Set(L.new.map(keyId));
       const ranked = L.sentences.filter(s => !used.has(s.key))
-        .map(s => ({ s, n: laWords(s.la).filter(w => news.has(normLa(w))).length + Math.random() * .5 }))
+        .map(s => ({ s, n: s.ids.filter(id => news.has(id)).length + Math.random() * .5 }))
         .sort((a, b) => b.n - a.n);
       if (!ranked.length) return null;
       const s = ranked[0].s; used.add(s.key);
@@ -511,7 +532,14 @@
         const step = question(probe);
         if (!step) { inProbe = 1; return answer(true); }
         footer.className = 'footer';
-        current = render(step, stage, footer, (st, ok) => answer(ok));
+        current = render(step, stage, footer, (st, ok, info) => {
+          footer.className = 'footer ' + (ok ? 'fb-ok' : 'fb-bad');
+          footer.innerHTML = `<div class="fb">${info}</div><button class="btn block ${ok ? 'ok' : 'bad'}" type="button" id="cont">Continue</button>`;
+          footer.querySelector('#cont').addEventListener('click', () => answer(ok));
+          footer.querySelector('#cont').focus({ preventScroll: true });
+          skip.disabled = true;
+        });
+        skip.disabled = false;
         stage.focus({ preventScroll: true });
       }
       // No right/wrong feedback during the test: it only decides where to start.
@@ -549,7 +577,7 @@
 
   // Each renderer fills stage + footer and calls done(step, ok, feedbackHtml | false).
   function render(step, stage, footer, done) {
-    const R = { pick: rPick, match: rMatch, choose: rChoose, fill: rFill, le: rBank, el: rBank }[step.type];
+    const R = { pick: rPick, match: rMatch, choose: rChoose, fill: rFill, pair: rPair, le: rBank, el: rBank }[step.type];
     return R(step, stage, footer, done) || {};
   }
   function primary(footer, label, onClick, disabled = false) {
@@ -572,8 +600,8 @@
   function lock(stage) { stage.querySelectorAll('.choice, .tile').forEach(b => { b.disabled = true; }); }
 
   function rPick(step, stage, footer, done) {
-    const e = lex(step.word);
-    stage.innerHTML = `<p class="kicker">Choose</p><h2 class="prompt-title">Which word means “${esc(e.en)}”?</h2>${choiceList(step.options, 'la')}`;
+    const e = LEXN.get(step.word);
+    stage.innerHTML = `<p class="kicker">Choose</p><h2 class="prompt-title">Which word means “${esc(e.en)}”?</h2>${choiceList(step.options.map(id => LEXN.get(id).form), 'la')}`;
     return wireChoices(stage, footer, sel => {
       lock(stage); const ok = sel === step.answer;
       done(step, ok, ok ? `<h3>${praise()}</h3><p><span class="la">${esc(e.form)}</span> = ${esc(e.en)}</p>` : `<h3>Not quite</h3><p><span class="la">${esc(e.form)}</span> = ${esc(e.en)}</p>`);
@@ -581,7 +609,7 @@
   }
 
   function rChoose(step, stage, footer, done) {
-    stage.innerHTML = `<p class="kicker">Choose</p><h2 class="prompt-title">What does this mean?</h2><div>${laSentence(step.s.la)}</div>${choiceList(step.options, '')}`;
+    stage.innerHTML = `<p class="kicker">Choose</p><h2 class="prompt-title">What does this mean?</h2><div>${laSentence(step.s)}</div>${choiceList(step.options, '')}`;
     return wireChoices(stage, footer, sel => {
       lock(stage); const ok = sel === step.answer;
       done(step, ok, `<h3>${ok ? praise() : 'Not quite'}</h3>${ok ? '' : `<p>${esc(step.s.en)}</p>`}`);
@@ -592,20 +620,64 @@
     const toks = laWords(step.s.la); let k = -1;
     const shown = esc(step.s.la).replace(/\p{L}+/gu, w => (++k === step.blank) ? '<span class="blank" aria-label="missing word"></span>' : w);
     stage.innerHTML = `<p class="kicker">Complete</p><h2 class="prompt-title">Choose the missing word</h2>
-      ${step.ref ? `<div class="ref"><p class="la" lang="la">${esc(step.ref.la)}</p><p class="src">${esc(step.ref.en)}</p></div>` : ''}
       <div><p class="sentence la" lang="la">${shown}</p><p class="src">${esc(step.s.en)}</p></div>${choiceList(step.options, 'la')}`;
     return wireChoices(stage, footer, sel => {
       lock(stage); const ok = sel === step.answer;
       stage.querySelector('.blank').textContent = toks[step.blank];
-      done(step, ok, `<h3>${ok ? praise() : 'Not quite'}</h3><p class="la">${highlight(step.s.la, toks[step.blank])}</p>`);
+      done(step, ok, `<h3>${ok ? praise() : 'Not quite'}</h3><p class="la">${highlight(step.s, step.s.ids[step.blank])}</p>`);
     });
+  }
+
+  // Two (or more) sentences, each with a gap; the bank holds one form per gap.
+  // Tap a word to put it in the first empty gap, tap a filled gap to take it back.
+  function rPair(step, stage, footer, done) {
+    const slots = step.rows.flatMap((r, ri) => r.blanks.map(bi => ({ ri, bi, ans: laWords(r.s.la)[bi], tile: -1 })));
+    const tiles = step.tiles.map((t, id) => ({ t, id }));
+    let locked = false;
+    const cap = (w, slot) => slot.bi === 0 ? w[0].toUpperCase() + w.slice(1) : w;
+    stage.innerHTML = `<p class="kicker">Fill the gaps</p><h2 class="prompt-title">Put each word where it belongs</h2>
+      <div class="pairs">${step.rows.map((r, ri) => { let k = -1; return `<div class="pair-row"><p class="sentence la" lang="la">${esc(r.s.la).replace(/\p{L}+/gu, w => {
+        k++; const j = slots.findIndex(x => x.ri === ri && x.bi === k);
+        return j >= 0 ? `<button type="button" class="blank slot" data-slot="${j}" aria-label="gap ${j + 1}, empty"></button>` : w; })}</p><p class="src">${esc(r.s.en)}</p></div>`; }).join('')}</div>
+      <p class="kbd-hint" aria-hidden="true">Press a word's letter to fill the next gap · Backspace takes back the last word</p>
+      <div class="bank" aria-label="Word bank">${tiles.map((x, k) => `<button type="button" class="tile la" data-id="${x.id}" data-key="${tileKey(k)}">${esc(x.t)}</button>`).join('')}</div>`;
+    const btn = primary(footer, 'Check', check, true);
+    const used = () => slots.map(x => x.tile).filter(t => t >= 0);
+    function draw() {
+      slots.forEach((x, j) => {
+        const b = stage.querySelector(`[data-slot="${j}"]`);
+        b.textContent = x.tile >= 0 ? cap(tiles[x.tile].t, x) : '';
+        b.classList.toggle('filled', x.tile >= 0);
+        b.setAttribute('aria-label', `gap ${j + 1}, ${x.tile >= 0 ? tiles[x.tile].t : 'empty'}`);
+      });
+      const u = used();
+      stage.querySelectorAll('.bank .tile').forEach(b => b.classList.toggle('used', u.includes(+b.dataset.id)));
+      btn.disabled = locked || slots.some(x => x.tile < 0);
+    }
+    function place(id) { const j = slots.findIndex(x => x.tile < 0); if (j < 0 || locked) return; slots[j].tile = id; draw(); }
+    stage.querySelector('.bank').addEventListener('click', e => { const b = e.target.closest('.tile'); if (b && !used().includes(+b.dataset.id)) place(+b.dataset.id); });
+    stage.querySelectorAll('.slot').forEach(b => b.addEventListener('click', () => { if (locked) return; slots[+b.dataset.slot].tile = -1; draw(); }));
+    function check() {
+      locked = true; lock(stage); stage.querySelectorAll('.slot').forEach(b => { b.disabled = true; });
+      const ok = slots.every(x => normLa(tiles[x.tile].t) === normLa(x.ans));
+      slots.forEach((x, j) => stage.querySelector(`[data-slot="${j}"]`).classList.add(normLa(tiles[x.tile].t) === normLa(x.ans) ? 'right' : 'wrong'));
+      done(step, ok, `<h3>${ok ? praise() : 'Not quite'}</h3>${step.rows.map(r => `<p class="la">${esc(r.s.la).replace(/\p{L}+/gu, (w => { let k = -1; return v => (++k, r.blanks.includes(k) ? `<mark>${v}</mark>` : v); })())}</p>`).join('')}`);
+    }
+    return {
+      key: e => {
+        if (locked) return;
+        if (e.key === 'Backspace') { const j = slots.map(x => x.tile >= 0).lastIndexOf(true); if (j < 0) return; slots[j].tile = -1; draw(); return true; }
+        const k = tileByKey(e.key);
+        if (e.key.length === 1 && k >= 0 && k < tiles.length) { if (!used().includes(k)) place(k); return true; }
+      },
+    };
   }
 
   function rMatch(step, stage, footer, done) {
     const left = shuffle(step.pairs), right = shuffle(step.pairs);
     stage.innerHTML = `<p class="kicker">Match</p><h2 class="prompt-title">Tap the matching pairs</h2>
-      <div class="match">${left.map((e, k) => `<button type="button" class="choice la" data-side="l" data-key="${k + 1}" data-id="${esc(e.form)}" aria-pressed="false"><span class="k">${k + 1}</span><span>${esc(e.form)}</span></button>
-        <button type="button" class="choice" data-side="r" data-key="${'abcdefgh'[k]}" data-id="${esc(right[k].form)}" aria-pressed="false"><span class="k">${'ABCDEFGH'[k]}</span><span>${esc(right[k].en)}</span></button>`).join('')}</div>`;
+      <div class="match">${left.map((e, k) => `<button type="button" class="choice la" data-side="l" data-key="${k + 1}" data-id="${esc(e.id)}" aria-pressed="false"><span class="k">${k + 1}</span><span>${esc(e.form)}</span></button>
+        <button type="button" class="choice" data-side="r" data-key="${'abcdefgh'[k]}" data-id="${esc(right[k].id)}" aria-pressed="false"><span class="k">${'ABCDEFGH'[k]}</span><span>${esc(right[k].en)}</span></button>`).join('')}</div>`;
     let sel = null, left2 = step.pairs.length, errs = 0;
     footer.innerHTML = '<p class="src" style="text-align:center;margin:.4rem 0">Match all pairs to continue</p>';
     stage.querySelectorAll('.match .choice').forEach(b => b.addEventListener('click', () => {
@@ -626,23 +698,17 @@
     const answer = [];
     stage.innerHTML = `<p class="kicker">${step.intro ? (step.newWords.length > 1 ? 'New words' : 'New word') : toLatin ? 'Translate into Latin' : 'Translate'}</p>
       ${step.intro ? '<p class="hint">Tap any Latin word to see what it means.</p>' : ''}
-      <div class="speech"><div>${toLatin ? `<p class="en-prompt">${esc(step.s.en)}</p>` : laSentence(step.s.la)}</div></div>
-      <div class="answer" aria-label="Your answer"></div><p class="kbd-hint" aria-hidden="true">Type a word and press Space to place it · Backspace removes</p><div class="bank" aria-label="Word bank">${tiles.map(x => `<button type="button" class="tile ${toLatin ? 'la' : ''}" data-id="${x.id}">${esc(x.t)}</button>`).join('')}</div>`;
+      <div class="speech"><div>${toLatin ? `<p class="en-prompt">${esc(step.s.en)}</p>` : laSentence(step.s)}</div></div>
+      <div class="answer" aria-label="Your answer"></div><p class="kbd-hint" aria-hidden="true">Press a word's letter to place it · Backspace takes back the last word</p><div class="bank" aria-label="Word bank">${tiles.map((x, k) => `<button type="button" class="tile ${toLatin ? 'la' : ''}" data-id="${x.id}" data-key="${tileKey(k)}">${esc(x.t)}</button>`).join('')}</div>`;
     const ansEl = stage.querySelector('.answer'), bank = stage.querySelector('.bank');
     const btn = primary(footer, 'Check', check, true);
     let locked = false;
-    let typed = ''; // keyboard: letters typed so far, matched against the tiles
-    const norm = toLatin ? normLa : normEn;
-    const free = () => tiles.filter(x => !answer.includes(x.id));
-    const matches = () => typed ? free().filter(x => norm(x.t).startsWith(typed)) : [];
     function draw() {
-      ansEl.innerHTML = answer.map(id => `<button type="button" class="tile ${toLatin ? 'la' : ''}" data-a="${id}">${esc(tiles[id].t)}</button>`).join('')
-        + (typed ? `<span class="tile typing ${toLatin ? 'la' : ''} ${matches().length ? '' : 'nomatch'}">${esc(typed)}</span>` : '');
-      const m = matches()[0];
-      bank.querySelectorAll('.tile').forEach(b => { b.classList.toggle('used', answer.includes(+b.dataset.id)); b.classList.toggle('hint-on', !!m && +b.dataset.id === m.id); });
-      btn.disabled = !answer.length || locked || !!typed;
+      ansEl.innerHTML = answer.map(id => `<button type="button" class="tile ${toLatin ? 'la' : ''}" data-a="${id}">${esc(tiles[id].t)}</button>`).join('');
+      bank.querySelectorAll('.tile').forEach(b => b.classList.toggle('used', answer.includes(+b.dataset.id)));
+      btn.disabled = !answer.length || locked;
     }
-    function place(id) { typed = ''; answer.push(id); draw(); }
+    function place(id) { answer.push(id); draw(); }
     // A tile chosen from the keyboard disappears, so hand focus to a neighbour that stays.
     const refocus = (had, list) => { if (!had) return; const n = list.find(x => x.offsetParent && !x.classList.contains('used')); (n || stage).focus({ preventScroll: true }); };
     bank.addEventListener('click', e => {
@@ -670,23 +736,9 @@
     return {
       key: e => {
         if (locked) return;
-        if (e.key === 'Backspace') {
-          if (typed) typed = typed.slice(0, -1); else if (answer.length) answer.pop(); else return;
-          draw(); return true;
-        }
-        if (e.key === 'Escape' && typed) { typed = ''; draw(); return true; }
-        if ((e.key === ' ' || e.key === 'Enter') && typed) {
-          // the exact word if there is one, otherwise the only tile that fits
-          const m = matches(), exact = m.find(x => norm(x.t) === typed);
-          if (exact || m.length === 1) place((exact || m[0]).id);
-          return true;
-        }
-        if (e.key === ' ' && document.activeElement === stage) return true; // don't scroll
-        if (e.key.length === 1 && /[\p{L}']/u.test(e.key)) {
-          const t = norm(typed + e.key); if (!t && e.key !== "'") return true;
-          typed = t || typed;
-          draw(); return true;
-        }
+        if (e.key === 'Backspace') { if (!answer.length) return; answer.pop(); draw(); return true; }
+        const k = tileByKey(e.key);
+        if (e.key.length === 1 && k >= 0 && k < tiles.length) { if (!answer.includes(k)) place(k); return true; }
       },
     };
   }

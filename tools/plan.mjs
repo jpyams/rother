@@ -15,7 +15,7 @@ const target = (+process.argv[2] || 20) / 100;
 const ctx = { window: {} }; vm.createContext(ctx);
 vm.runInContext(readFileSync(new URL('js/course.js', root), 'utf8'), ctx);
 const { LEX, UNITS } = ctx.window.COURSE;
-const known = new Set(Object.keys(LEX).map(normLatin));
+const known = new Set(Object.keys(LEX).map(k => normLatin(k.split('#')[0]))); // spellings; 'cum#when' is spelt cum
 const laForms = new Map(readFileSync(new URL('tools/corpus/la-forms.txt', root), 'utf8').trim().split('\n').map(l => l.split('\t')).map(([w, n]) => [w, +n]));
 
 // ---- GIRM sentences

@@ -11,7 +11,7 @@ const ctx = { window: {} }; vm.createContext(ctx);
 vm.runInContext(readFileSync(new URL('js/course.js', root), 'utf8'), ctx);
 const { UNITS } = ctx.window.COURSE;
 const target = process.argv[2]; const known = new Set(); let fresh = null;
-for (const u of UNITS) for (const L of u.lessons) { if (fresh) break; for (const w of L.new) known.add(normLatin(w)); if (L.id === target) fresh = new Set(L.new.map(normLatin)); }
+for (const u of UNITS) for (const L of u.lessons) { if (fresh) break; for (const w of L.new) known.add(normLatin(w.split('#')[0])); if (L.id === target) fresh = new Set(L.new.map(w => normLatin(w.split('#')[0]))); }
 if (!fresh) { console.error('unknown lesson'); process.exit(1); }
 const la = readFileSync(new URL('tools/corpus/la.txt', root), 'utf8');
 const seen = new Set();
