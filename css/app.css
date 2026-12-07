@@ -133,6 +133,17 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tile.la { font-size: 1.15rem; }
 .tile:active { transform: translateY(1px); box-shadow: none; }
 .tile.used { visibility: hidden; }
+.tile.typing { border-style: dashed; box-shadow: none; color: var(--ink-2); }
+.tile.typing.nomatch { border-color: var(--bad); color: var(--bad); }
+.tile.hint-on { border-color: var(--gold); box-shadow: 0 2px 0 var(--gold); }
+.kbd-hint { display: none; margin: -.5rem 0 0; font-size: .8rem; color: var(--ink-2); text-align: center; }
+.match .choice .k { display: none; }
+.stage:focus { outline: none; }
+@media (hover: hover) and (pointer: fine) {
+  .kbd-hint { display: block; }
+  .match .choice { gap: .5rem; }
+  .match .choice .k { display: grid; }
+}
 .tile.ghost { background: var(--surface-2); color: transparent; box-shadow: none; border-color: transparent; }
 
 /* choices */
@@ -194,3 +205,7 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 :focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+.player-top #skip { flex: none; }
+.linkish { background: none; border: 0; padding: 0; color: var(--accent, inherit); text-decoration: underline; font: inherit; cursor: pointer; }
+.footer .btn + .btn { margin-top: .5rem; }

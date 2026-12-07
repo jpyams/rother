@@ -13,7 +13,7 @@
  * where the words line up. `alt` lists every other valid English translation, as patterns:
  * {a|b} means one of a or b, [x] means x is optional. Words in any accepted answer are never
  * offered as distractor tiles, so a valid answer can always be built and is never marked wrong.
- * "O" and a repeated "the" after "and" are always optional.
+ * Articles ("the", "a", "an") and "O" are always optional in English answers.
  * `fixed: true` means the Latin word order may not be rearranged (formulas, real excerpts).
  * `pattern` rows mark changing endings with [brackets]; they teach forms by example.
  */

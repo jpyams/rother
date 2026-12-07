@@ -54,11 +54,10 @@
     };
     return parse(p, 0, '')[0];
   }
-  // Normalize an English answer: case and punctuation ignored, "O" optional, "and the" = "and".
-  function canonEn(words) {
-    const w = words.map(normEn).filter(x => x !== 'o');
-    return w.filter((x, i) => !(x === 'the' && w[i - 1] === 'and')).join(' ');
-  }
+  // Normalize an English answer: case and punctuation ignored; articles ("the", "a", "an")
+  // and the vocative "O" are optional, since Latin has neither.
+  const OPTIONAL_EN = new Set(['the', 'a', 'an', 'o']);
+  function canonEn(words) { return words.map(normEn).filter(x => !OPTIONAL_EN.has(x)).join(' '); }
   const ACC = new Map();
   function accepted(s) {
     if (!ACC.has(s.key)) {
@@ -106,7 +105,16 @@
     const bd = document.createElement('div'); bd.className = 'sheet-backdrop';
     bd.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}<p><button class="btn block ghost" data-close type="button">${closeLabel}</button></p></div>`;
     const close = () => { bd.remove(); document.removeEventListener('keydown', onKey, true); };
-    const onKey = e => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(); } };
+    const back = document.activeElement;
+    const onKey = e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); if (back && back.isConnected) back.focus(); return; }
+      if (e.key === 'Enter') { e.stopPropagation(); return; } // the focused button handles it
+      if (e.key === 'Tab') { // keep focus inside the dialog
+        const f = [...bd.querySelectorAll('button')]; const k = f.indexOf(document.activeElement);
+        e.preventDefault(); f[(k + (e.shiftKey ? f.length - 1 : 1)) % f.length].focus();
+      }
+      e.stopPropagation();
+    };
     bd.addEventListener('click', e => { if (e.target === bd || e.target.closest('[data-close]')) close(); });
     document.addEventListener('keydown', onKey, true);
     document.body.appendChild(bd); bd.querySelector('[data-close]').focus();
@@ -132,6 +140,7 @@
     hideGloss();
   });
   window.addEventListener('scroll', hideGloss, { passive: true });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && popEl) { e.stopImmediatePropagation(); hideGloss(); } }, true);
 
   // ---------------------------------------------------------------- exercise generation
   // Contrast exercises from a lesson's `pattern` rows (endings in [brackets]):
@@ -231,7 +240,7 @@
     // Latin → English word bank
     const ans = enTilesOf(s.en);
     const banned = new Set([...ans.map(normEn), ...accepted(s).words]);
-    const pool = uniqBy(sentencesUpTo(idx).flatMap(x => enTilesOf(x.en)).filter(w => !banned.has(normEn(w))), normEn);
+    const pool = uniqBy(sentencesUpTo(idx).flatMap(x => enTilesOf(x.en)).filter(w => !banned.has(normEn(w)) && !OPTIONAL_EN.has(normEn(w))), normEn);
     const near = pool.filter(w => ans.some(a => a.length > 3 && normEn(w).slice(0, 4) === normEn(a).slice(0, 4)));
     const here = new Set(s.lesson.sentences.flatMap(x => enTilesOf(x.en)).map(normEn));
     const local = pool.filter(w => here.has(normEn(w)));
@@ -331,7 +340,8 @@
           <span class="t"><b lang="la">${esc(l.title)}</b><small>${l.new.length} words · ${l.sentences.length} sentences${l.sentences.some(s => s.real) ? ' · full GIRM text' : ''}</small></span>
           ${next ? '<span class="go">Start</span>' : ''}</button>`;
       }).join('')}</div></section>`).join('');
-    const practice = lastDoneIndex() >= 0 ? `<div class="practice-card"><p><strong>Practice</strong>Review sentences you've learned, weakest first.</p><button type="button" class="btn small" data-go="#practice">Practice</button></div>` : '';
+    const placement = `<div class="practice-card"><p><strong>Know some Latin already?</strong>A short test finds the lesson to start at.</p><button type="button" class="btn small ghost" data-go="#placement">Placement test</button></div>`;
+    const practice = lastDoneIndex() < 0 ? placement : `<div class="practice-card"><p><strong>Practice</strong>Review sentences you've learned, weakest first.</p><button type="button" class="btn small" data-go="#practice">Practice</button></div>`;
     setView(shell('learn', practice + units), () => {
       const nb = app.querySelector('.lesson-btn.next');
       if (nb && lastDoneIndex() >= 0) nb.scrollIntoView({ block: 'center' });
@@ -370,6 +380,10 @@
       <p>Any valid translation is accepted, not only the one shown. English answers use the terms of the 2011 English translation (Priest, Deacon, ambo, chair, Collect).</p>
       <h2>Pronunciation</h2>
       <p>The app does not read Latin aloud yet: no device voice pronounces ecclesiastical Latin correctly. Recorded audio may be added later.</p>
+      <h2>Keyboard</h2>
+      <p>Everything works without a mouse. Number keys choose an answer; in matching, numbers pick a Latin word and letters its meaning. In word banks, type a word and press Space to place it, and Backspace to take it back. Enter checks and continues; Escape leaves the lesson. Tab moves between buttons.</p>
+      <h2>Starting point</h2>
+      <p>If you already know some Latin, the <button type="button" class="linkish" data-go="#placement">placement test</button> suggests a lesson to start at.</p>
       <h2>Your progress</h2>
       <p>Progress is saved on this device only. ${LESSONS.filter(isDone).length} of ${LESSONS.length} lessons complete.</p>
       <p><button type="button" class="btn ghost small" id="reset">Reset progress</button></p>
@@ -389,16 +403,11 @@
 
     setView(`<div class="player"><div class="player-top"><button class="icon-btn" type="button" id="quit" aria-label="Quit lesson">${I.close}</button>
       <div class="bar" role="progressbar" aria-label="Lesson progress"><i></i></div></div>
-      <section class="stage" id="stage"></section><footer class="footer" id="footer"></footer></div>`, () => {
+      <section class="stage" id="stage" tabindex="-1" aria-live="polite"></section><footer class="footer" id="footer"></footer></div>`, () => {
       const stage = app.querySelector('#stage'), footer = app.querySelector('#footer'), bar = app.querySelector('.bar i');
       app.querySelector('#quit').addEventListener('click', () => { if (i === 0) location.hash = '#learn'; else confirmSheet('Quit this lesson?', 'Your progress in this lesson will be lost.', 'Quit', () => { location.hash = '#learn'; }); });
       let current = null;
-      const onKey = e => {
-        if (document.querySelector('.sheet-backdrop')) return;
-        if (e.target.matches('input, textarea')) return;
-        if (e.key === 'Enter') { const b = footer.querySelector('.btn:not(:disabled)'); if (b) { e.preventDefault(); b.click(); } return; }
-        if (current && current.key) current.key(e);
-      };
+      const onKey = playerKeys(footer, () => current);
       document.addEventListener('keydown', onKey);
 
       function progress() { const t = totalGraded(); bar.style.width = (t ? Math.round(100 * doneGraded() / t) : 0) + '%'; }
@@ -409,7 +418,7 @@
         const step = queue[i];
         footer.className = 'footer';
         current = render(step, stage, footer, result);
-        const f = stage.querySelector('button.choice, button.tile, .btn'); if (f && matchMedia('(hover: hover)').matches) { /* keep focus on body for keyboard shortcuts */ }
+        stage.focus({ preventScroll: true }); // Tab starts at the new exercise; shortcuts work at once
       }
       function result(step, ok, info) {
         if (step.graded) {
@@ -448,6 +457,96 @@
     });
   }
 
+  // Keyboard for the exercise screens: the exercise's own keys first (digits, letters, typing),
+  // then Enter = the footer button (Check / Continue), Escape = quit.
+  function playerKeys(footer, getCurrent) {
+    return e => {
+      if (document.querySelector('.sheet-backdrop')) return;
+      if (e.target.matches('input, textarea')) return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const current = getCurrent();
+      if (current && current.key && current.key(e)) { e.preventDefault(); return; }
+      const f = document.activeElement;
+      if (e.key === 'Enter') {
+        // A focused button in the exercise activates as usual; a focused choice that is
+        // already selected, or no focused button, means Check / Continue.
+        if (f && f.closest && f.closest('#stage') && f.matches('button:not(:disabled)') && f.getAttribute('aria-pressed') !== 'true') return;
+        const b = footer.querySelector('.btn:not(:disabled)'); if (b) { e.preventDefault(); b.click(); } return;
+      }
+      if (e.key === 'Escape') { e.preventDefault(); app.querySelector('#quit').click(); }
+    };
+  }
+
+  // ---------------------------------------------------------------- placement test
+  // Adaptive: a binary search over the lessons. Each probe asks about the sentence that uses
+  // the most of a lesson's new words; two right answers mean the lesson is known.
+  function placementView() {
+    const N = LESSONS.length;
+    let lo = 0, hi = N, probe = -1, inProbe = 0, asked = 0, used = new Set();
+    const maxProbes = Math.ceil(Math.log2(N + 1));
+    let probes = 0;
+    function question(li) {
+      const L = LESSONS[li], news = new Set(L.new.map(normLa));
+      const ranked = L.sentences.filter(s => !used.has(s.key))
+        .map(s => ({ s, n: laWords(s.la).filter(w => news.has(normLa(w))).length + Math.random() * .5 }))
+        .sort((a, b) => b.n - a.n);
+      if (!ranked.length) return null;
+      const s = ranked[0].s; used.add(s.key);
+      return makeExercise(s, inProbe === 0 ? 'le' : pick(['choose', 'el', 'le']), li);
+    }
+    setView(`<div class="player"><div class="player-top"><button class="icon-btn" type="button" id="quit" aria-label="Quit placement test">${I.close}</button>
+      <div class="bar" role="progressbar" aria-label="Placement test progress"><i></i></div>
+      <button type="button" class="btn ghost small" id="skip">Not sure</button></div>
+      <section class="stage" id="stage" tabindex="-1" aria-live="polite"></section><footer class="footer" id="footer"></footer></div>`, () => {
+      const stage = app.querySelector('#stage'), footer = app.querySelector('#footer'), bar = app.querySelector('.bar i'), skip = app.querySelector('#skip');
+      let current = null;
+      const onKey = playerKeys(footer, () => current);
+      document.addEventListener('keydown', onKey);
+      app.querySelector('#quit').addEventListener('click', () => { location.hash = '#learn'; });
+      skip.addEventListener('click', () => answer(false));
+      function next() {
+        bar.style.width = Math.round(100 * probes / maxProbes) + '%';
+        if (lo >= hi) return result();
+        if (inProbe === 0) probe = Math.floor((lo + hi) / 2);
+        const step = question(probe);
+        if (!step) { inProbe = 1; return answer(true); }
+        footer.className = 'footer';
+        current = render(step, stage, footer, (st, ok) => answer(ok));
+        stage.focus({ preventScroll: true });
+      }
+      // No right/wrong feedback during the test: it only decides where to start.
+      function answer(ok) {
+        asked++;
+        if (ok && inProbe === 0) { inProbe = 1; return next(); }
+        if (ok) lo = probe + 1; else hi = probe;
+        inProbe = 0; probes++; next();
+      }
+      function result() {
+        document.removeEventListener('keydown', onKey); current = null;
+        bar.style.width = '100%'; skip.remove();
+        const L = LESSONS[lo];
+        const where = L ? `Unit ${L.unit + 1}, lesson ${L.pos + 1}: <span lang="la">${esc(L.title)}</span>` : '';
+        stage.innerHTML = `<div class="finish"><p class="kicker">Placement result</p>
+          <h2>${lo === 0 ? 'Start at the beginning' : L ? 'Start here' : 'You know it all'}</h2>
+          <p class="src">${lo === 0 ? 'The first lessons will be new to you. They are short: you can move quickly through anything you already know.'
+            : L ? `${where}<br>You read the sentences of the ${lo} lesson${lo > 1 ? 's' : ''} before it. They will be marked as done, so their words appear in Words and Practice.`
+            : 'You read sentences from every lesson in the course. All lessons will be marked as done; use Practice to review.'}</p>
+          <p class="src">${asked} questions</p></div>`;
+        footer.className = 'footer';
+        footer.innerHTML = `<button class="btn block" type="button" id="cont">${L ? (lo ? 'Start this lesson' : 'Start lesson 1') : 'Mark all as done'}</button>
+          ${lo ? '<button class="btn block ghost" type="button" id="alt">Start from the beginning instead</button>' : ''}`;
+        footer.querySelector('#cont').addEventListener('click', () => {
+          for (const l of LESSONS.slice(0, lo)) if (!P.done[l.id]) P.done[l.id] = { n: 0, best: 0, placed: true };
+          save(); location.hash = L ? '#lesson-' + L.id : '#learn';
+        });
+        const alt = footer.querySelector('#alt'); if (alt) alt.addEventListener('click', () => { location.hash = '#lesson-' + LESSONS[0].id; });
+        footer.querySelector('#cont').focus({ preventScroll: true });
+      }
+      next();
+      return { cleanup: () => document.removeEventListener('keydown', onKey) };
+    });
+  }
+
   // Each renderer fills stage + footer and calls done(step, ok, feedbackHtml | false).
   function render(step, stage, footer, done) {
     const R = { pick: rPick, match: rMatch, choose: rChoose, fill: rFill, le: rBank, el: rBank }[step.type];
@@ -468,7 +567,7 @@
     const btn = primary(footer, 'Check', () => onCheck(sel), true);
     const choose = k => { sel = k; stage.querySelectorAll('.choice').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.k === k))); btn.disabled = false; };
     stage.querySelectorAll('.choice').forEach(b => b.addEventListener('click', () => choose(+b.dataset.k)));
-    return { key: e => { const n = parseInt(e.key, 10); if (n >= 1 && n <= stage.querySelectorAll('.choice').length && !footer.querySelector('#cont')) choose(n - 1); } };
+    return { key: e => { const n = parseInt(e.key, 10); if (n >= 1 && n <= stage.querySelectorAll('.choice').length && !footer.querySelector('#cont')) { choose(n - 1); return true; } } };
   }
   function lock(stage) { stage.querySelectorAll('.choice, .tile').forEach(b => { b.disabled = true; }); }
 
@@ -505,19 +604,20 @@
   function rMatch(step, stage, footer, done) {
     const left = shuffle(step.pairs), right = shuffle(step.pairs);
     stage.innerHTML = `<p class="kicker">Match</p><h2 class="prompt-title">Tap the matching pairs</h2>
-      <div class="match">${left.map((e, k) => `<button type="button" class="choice la" data-side="l" data-id="${esc(e.form)}" aria-pressed="false">${esc(e.form)}</button>
-        <button type="button" class="choice" data-side="r" data-id="${esc(right[k].form)}" aria-pressed="false">${esc(right[k].en)}</button>`).join('')}</div>`;
+      <div class="match">${left.map((e, k) => `<button type="button" class="choice la" data-side="l" data-key="${k + 1}" data-id="${esc(e.form)}" aria-pressed="false"><span class="k">${k + 1}</span><span>${esc(e.form)}</span></button>
+        <button type="button" class="choice" data-side="r" data-key="${'abcdefgh'[k]}" data-id="${esc(right[k].form)}" aria-pressed="false"><span class="k">${'ABCDEFGH'[k]}</span><span>${esc(right[k].en)}</span></button>`).join('')}</div>`;
     let sel = null, left2 = step.pairs.length, errs = 0;
     footer.innerHTML = '<p class="src" style="text-align:center;margin:.4rem 0">Match all pairs to continue</p>';
     stage.querySelectorAll('.match .choice').forEach(b => b.addEventListener('click', () => {
       if (!sel || sel.dataset.side === b.dataset.side) { stage.querySelectorAll(`[data-side="${b.dataset.side}"]`).forEach(x => x.setAttribute('aria-pressed', 'false')); sel = b; b.setAttribute('aria-pressed', 'true'); return; }
       if (sel.dataset.id === b.dataset.id) {
-        [sel, b].forEach(x => { x.classList.add('gone'); x.setAttribute('aria-pressed', 'false'); }); sel = null;
+        [sel, b].forEach(x => { x.classList.add('gone'); x.setAttribute('aria-pressed', 'false'); x.disabled = true; }); sel = null;
         if (--left2 === 0) done(step, errs === 0, `<h3>${errs === 0 ? praise() : 'All matched'}</h3><p>${step.pairs.map(e => `<span class="la">${esc(e.form)}</span> = ${esc(e.en)}`).join(' · ')}</p>`);
       } else {
         errs++; const a = sel; sel = null; [a, b].forEach(x => { x.classList.add('wrong'); x.setAttribute('aria-pressed', 'false'); setTimeout(() => x.classList.remove('wrong'), 350); });
       }
     }));
+    return { key: e => { const b = stage.querySelector(`.match .choice[data-key="${CSS.escape(e.key.toLowerCase())}"]:not(:disabled)`); if (b) { b.click(); return true; } } };
   }
 
   function rBank(step, stage, footer, done) {
@@ -527,17 +627,34 @@
     stage.innerHTML = `<p class="kicker">${step.intro ? (step.newWords.length > 1 ? 'New words' : 'New word') : toLatin ? 'Translate into Latin' : 'Translate'}</p>
       ${step.intro ? '<p class="hint">Tap any Latin word to see what it means.</p>' : ''}
       <div class="speech"><div>${toLatin ? `<p class="en-prompt">${esc(step.s.en)}</p>` : laSentence(step.s.la)}</div></div>
-      <div class="answer" aria-label="Your answer"></div><div class="bank" aria-label="Word bank">${tiles.map(x => `<button type="button" class="tile ${toLatin ? 'la' : ''}" data-id="${x.id}">${esc(x.t)}</button>`).join('')}</div>`;
+      <div class="answer" aria-label="Your answer"></div><p class="kbd-hint" aria-hidden="true">Type a word and press Space to place it · Backspace removes</p><div class="bank" aria-label="Word bank">${tiles.map(x => `<button type="button" class="tile ${toLatin ? 'la' : ''}" data-id="${x.id}">${esc(x.t)}</button>`).join('')}</div>`;
     const ansEl = stage.querySelector('.answer'), bank = stage.querySelector('.bank');
     const btn = primary(footer, 'Check', check, true);
     let locked = false;
+    let typed = ''; // keyboard: letters typed so far, matched against the tiles
+    const norm = toLatin ? normLa : normEn;
+    const free = () => tiles.filter(x => !answer.includes(x.id));
+    const matches = () => typed ? free().filter(x => norm(x.t).startsWith(typed)) : [];
     function draw() {
-      ansEl.innerHTML = answer.map(id => `<button type="button" class="tile ${toLatin ? 'la' : ''}" data-a="${id}">${esc(tiles[id].t)}</button>`).join('');
-      bank.querySelectorAll('.tile').forEach(b => b.classList.toggle('used', answer.includes(+b.dataset.id)));
-      btn.disabled = !answer.length || locked;
+      ansEl.innerHTML = answer.map(id => `<button type="button" class="tile ${toLatin ? 'la' : ''}" data-a="${id}">${esc(tiles[id].t)}</button>`).join('')
+        + (typed ? `<span class="tile typing ${toLatin ? 'la' : ''} ${matches().length ? '' : 'nomatch'}">${esc(typed)}</span>` : '');
+      const m = matches()[0];
+      bank.querySelectorAll('.tile').forEach(b => { b.classList.toggle('used', answer.includes(+b.dataset.id)); b.classList.toggle('hint-on', !!m && +b.dataset.id === m.id); });
+      btn.disabled = !answer.length || locked || !!typed;
     }
-    bank.addEventListener('click', e => { const b = e.target.closest('.tile'); if (!b || locked || answer.includes(+b.dataset.id)) return; answer.push(+b.dataset.id); draw(); });
-    ansEl.addEventListener('click', e => { const b = e.target.closest('.tile'); if (!b || locked) return; answer.splice(answer.indexOf(+b.dataset.a), 1); draw(); });
+    function place(id) { typed = ''; answer.push(id); draw(); }
+    // A tile chosen from the keyboard disappears, so hand focus to a neighbour that stays.
+    const refocus = (had, list) => { if (!had) return; const n = list.find(x => x.offsetParent && !x.classList.contains('used')); (n || stage).focus({ preventScroll: true }); };
+    bank.addEventListener('click', e => {
+      const b = e.target.closest('.tile'); if (!b || locked || answer.includes(+b.dataset.id)) return;
+      const had = document.activeElement === b, all = [...bank.querySelectorAll('.tile')], k = all.indexOf(b);
+      place(+b.dataset.id); refocus(had, [...all.slice(k + 1), ...all.slice(0, k).reverse()]);
+    });
+    ansEl.addEventListener('click', e => {
+      const b = e.target.closest('.tile'); if (!b || locked) return;
+      const had = document.activeElement === b, k = answer.indexOf(+b.dataset.a);
+      answer.splice(k, 1); draw(); const all = [...ansEl.querySelectorAll('button.tile')]; refocus(had, [...all.slice(k), ...all.slice(0, k).reverse()]);
+    });
     function check() {
       locked = true; lock(stage); btn.disabled = true;
       const words = answer.map(id => tiles[id].t);
@@ -553,9 +670,23 @@
     return {
       key: e => {
         if (locked) return;
-        if (e.key === 'Backspace' && answer.length) { e.preventDefault(); answer.pop(); draw(); return; }
-        const n = parseInt(e.key, 10);
-        if (n >= 1 && n <= 9) { const free = tiles.filter(x => !answer.includes(x.id)); const b = bank.querySelectorAll('.tile')[n - 1]; if (b && !answer.includes(+b.dataset.id)) { answer.push(+b.dataset.id); draw(); } void free; }
+        if (e.key === 'Backspace') {
+          if (typed) typed = typed.slice(0, -1); else if (answer.length) answer.pop(); else return;
+          draw(); return true;
+        }
+        if (e.key === 'Escape' && typed) { typed = ''; draw(); return true; }
+        if ((e.key === ' ' || e.key === 'Enter') && typed) {
+          // the exact word if there is one, otherwise the only tile that fits
+          const m = matches(), exact = m.find(x => norm(x.t) === typed);
+          if (exact || m.length === 1) place((exact || m[0]).id);
+          return true;
+        }
+        if (e.key === ' ' && document.activeElement === stage) return true; // don't scroll
+        if (e.key.length === 1 && /[\p{L}']/u.test(e.key)) {
+          const t = norm(typed + e.key); if (!t && e.key !== "'") return true;
+          typed = t || typed;
+          draw(); return true;
+        }
       },
     };
   }
@@ -572,6 +703,7 @@
       if (!L || !unlocked(L)) { location.hash = '#learn'; return; }
       playerView(buildLesson(L), { lesson: L });
     } else if (h === '#practice') playerView(buildPractice(), {});
+    else if (h === '#placement') placementView();
     else if (h === '#words') wordsView();
     else if (h === '#about') aboutView();
     else homeView();
