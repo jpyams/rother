@@ -2,3 +2,4 @@ tools/corpus/la.txt
 tools/corpus/en.txt
 node_modules/
 .DS_Store
+shots/
